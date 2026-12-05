@@ -1,0 +1,13 @@
+.tools/
+**/bin/
+**/obj/
+artifacts/
+installed/
+*.user
+*.db*
+*.log
+.vs/
+.env
+.env.*
+*.pfx
+*.p12

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/Gexu.ico</ApplicationIcon>
+    <AssemblyName>Organizer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Assets/Gexu.ico" Link="Gexu.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <ProjectReference Include="../Organizer.Core/Organizer.Core.csproj" />
+    <ProjectReference Include="../Organizer.Windows/Organizer.Windows.csproj" />
+    <ProjectReference Include="../Organizer.Persistence/Organizer.Persistence.csproj" />
+    <ProjectReference Include="../Organizer.Recovery/Organizer.Recovery.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <Target Name="CopyRecovery" AfterTargets="Build">
+    <ItemGroup><RecoveryFiles Include="../Organizer.Recovery/bin/$(Configuration)/net10.0-windows/Organizer.Recovery.*" /></ItemGroup>
+    <Copy SourceFiles="@(RecoveryFiles)" DestinationFolder="$(OutDir)" />
+    <Copy SourceFiles="../../artifacts/native/Organizer.NativeBridge.dll" DestinationFolder="$(OutDir)" Condition="Exists('../../artifacts/native/Organizer.NativeBridge.dll')" />
+  </Target>
+</Project>

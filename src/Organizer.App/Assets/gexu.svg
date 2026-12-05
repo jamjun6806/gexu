@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>格序</title>
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#14B8A6"/><stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#base)"/>
+  <rect x="56" y="56" width="58" height="144" rx="13" fill="#F8FAFC"/>
+  <rect x="132" y="56" width="68" height="63" rx="13" fill="#F8FAFC"/>
+  <rect x="132" y="137" width="68" height="63" rx="13" fill="#99F6E4"/>
+</svg>

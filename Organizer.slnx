@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Organizer.Core/Organizer.Core.csproj" />
+    <Project Path="src/Organizer.Windows/Organizer.Windows.csproj" />
+    <Project Path="src/Organizer.Persistence/Organizer.Persistence.csproj" />
+    <Project Path="src/Organizer.Recovery/Organizer.Recovery.csproj" />
+    <Project Path="src/Organizer.App/Organizer.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/"><Project Path="tests/Organizer.Tests/Organizer.Tests.csproj" /></Folder>
+</Solution>
