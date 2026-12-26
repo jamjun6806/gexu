@@ -247,7 +247,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
                 pairs.Add((item, targetId));
         }
         if (pairs.Count == 0) return 0;
-        PushUndo(new($"一键归位 {pairs.Count} 个项目", pairs.Select(p => new AutoOrganizeUndoItem(p.Item.Id, inbox.Id, p.TargetId)).ToArray()));
+        PushUndo(new($"按建议分入 {pairs.Count} 个项目", pairs.Select(p => new AutoOrganizeUndoItem(p.Item.Id, inbox.Id, p.TargetId)).ToArray()));
         foreach (var (item, targetId) in pairs)
         {
             item.IsSelected = false;
@@ -256,8 +256,26 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         }
         SyncPanels(notifyGeometry: false);
         Changed();
-        Status = $"已按建议一键归位 {pairs.Count} 个项目";
+        Status = $"已按建议分入 {pairs.Count} 个项目";
         return pairs.Count;
+    }
+    public int RestoreAllInboxToDesktop()
+    {
+        var inbox = Service.FindInbox();
+        if (inbox is null) return 0;
+        var items = inbox.ItemIds
+            .Select(FindItem)
+            .OfType<ItemViewModel>()
+            .Where(item => !item.Missing)
+            .ToArray();
+        if (items.Length == 0) return 0;
+        PushUndo(new($"全部放回桌面 ({items.Length} 项)", items.Select(i => new AutoOrganizeUndoItem(i.Id, inbox.Id, null)).ToArray()));
+        foreach (var item in items) item.IsSelected = false;
+        Service.Assign(items.Select(i => i.Id), null);
+        SyncPanels(notifyGeometry: false);
+        Changed();
+        Status = $"已将待整理中 {items.Length} 个项目全部放回桌面";
+        return items.Length;
     }
     public void RestoreFromInboxToDesktop(ItemViewModel item, bool ignoreFutureAutoCollect)
     {

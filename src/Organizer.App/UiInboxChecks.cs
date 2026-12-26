@@ -46,8 +46,11 @@ internal static partial class UiSmokeChecks
             window.Show(); await Render();
             var control = (PanelControl)window.Content;
             var inboxBar = (FrameworkElement)control.FindName("InboxBar");
+            var emptyTitle = (System.Windows.Controls.TextBlock)control.FindName("EmptyTitleText");
             Check(inboxPanel.IsActiveInbox && inboxBar.Visibility == Visibility.Visible,
                 "inbox panel shows its quick-organize bar");
+            Check(emptyTitle.HorizontalAlignment == HorizontalAlignment.Center && inboxPanel.AcceptAllButtonText.StartsWith("按建议分入", StringComparison.Ordinal),
+                "inbox empty title is centered and batch accept label avoids ambiguity");
 
             // Sweep ungrouped files into inbox, skipping System item.
             var swept = workspace.SweepDesktopToInbox(manual: true);
@@ -135,6 +138,14 @@ internal static partial class UiSmokeChecks
             var reopened = workspace.EnsureInboxPanel(display.Id);
             Check(reopened.Id == docsPanel.Id && !reopened.IsCollapsed && reopened.IsActiveInbox,
                 "reopening a collapsed inbox expands it cleanly with notifications");
+
+            // Restore all inbox items to desktop and verify undo restores them to inbox.
+            var restoredAll = workspace.RestoreAllInboxToDesktop();
+            Check(restoredAll >= 1 && workspace.Service.OwnerOf("loosePdf") is null && workspace.Service.OwnerOf("looseMisc") is null,
+                "restore-all moves inbox items back to desktop without deleting them");
+            workspace.UndoLastAutoOrganize();
+            Check(workspace.Service.OwnerOf("loosePdf") == inboxCol && workspace.Service.OwnerOf("looseMisc") == inboxCol,
+                "undoing restore-all puts items back into inbox");
 
             // Restore and mark ignore future auto-collect.
             workspace.RestoreFromInboxToDesktop(miscVm, ignoreFutureAutoCollect: true);

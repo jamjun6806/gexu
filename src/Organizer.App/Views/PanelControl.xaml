@@ -102,7 +102,7 @@
         </Border.Style>
         <DockPanel LastChildFill="False">
           <Button x:Name="SweepButton" DockPanel.Dock="Left" Content="{Binding SweepButtonText}" Height="24" Padding="8,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Background="#35FFFFFF" Cursor="Hand" Click="OnSweepDesktop" ToolTip="将桌面散落的未分组文件收进待整理（跳过系统图标）" />
-          <Button x:Name="AcceptAllButton" DockPanel.Dock="Left" Content="{Binding AcceptAllButtonText}" IsEnabled="{Binding CanAcceptAllSuggestions}" Height="24" Padding="8,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" Click="OnAcceptAllSuggestions" ToolTip="把所有已有推荐去向的文件一键转入对应分类">
+          <Button x:Name="AcceptAllButton" DockPanel.Dock="Left" Content="{Binding AcceptAllButtonText}" IsEnabled="{Binding CanAcceptAllSuggestions}" Height="24" Padding="8,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" Click="OnAcceptAllSuggestions" ToolTip="把所有带推荐分类的文件一次性分入对应分区（不移动真实文件）">
             <Button.Style>
               <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                 <Setter Property="Background" Value="#24FFFFFF" />
@@ -152,8 +152,8 @@
         </ListBox>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
           <TextBlock Text="＋" Foreground="#A3A3A3" FontSize="34" HorizontalAlignment="Center" />
-          <TextBlock Text="{Binding EmptyTitle}" Foreground="#DEDEDE" Margin="0,8,0,5" />
-          <TextBlock Text="{Binding EmptySubtitle}" Foreground="#9A9A9A" FontSize="11" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260" />
+          <TextBlock x:Name="EmptyTitleText" Text="{Binding EmptyTitle}" Foreground="#DEDEDE" Margin="0,8,0,5" HorizontalAlignment="Center" TextAlignment="Center" />
+          <TextBlock x:Name="EmptySubtitleText" Text="{Binding EmptySubtitle}" Foreground="#9A9A9A" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260" />
         </StackPanel>
         <TextBlock x:Name="NoSearchResults" Text="没有匹配的项目" Foreground="#B8B8B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding HasNoSearchResults}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
         <Border Width="10" HorizontalAlignment="Left" Background="Transparent" Cursor="Cross" ToolTip="从这里或文件名右侧空白处拖动框选" />

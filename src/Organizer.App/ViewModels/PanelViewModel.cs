@@ -73,7 +73,7 @@ public sealed class PanelViewModel : ObservableObject
     public string SweepButtonText => EligibleSweepCount > 0 ? $"收拢散落 ({EligibleSweepCount})" : "收拢散落";
     public int SuggestedItemCount => IsActiveInbox ? Active.ItemIds.Count(id => _owner.FindItem(id) is { Missing: false, HasSuggestion: true }) : 0;
     public bool CanAcceptAllSuggestions => SuggestedItemCount > 0;
-    public string AcceptAllButtonText => SuggestedItemCount > 0 ? $"一键归位 ({SuggestedItemCount})" : "一键归位";
+    public string AcceptAllButtonText => SuggestedItemCount > 0 ? $"按建议分入 ({SuggestedItemCount})" : "按建议分入";
     public bool CanUndoAutoOrganize => _owner.CanUndoAutoOrganize;
     public string UndoHint => _owner.UndoHint;
     public string ScheduleSummary
@@ -91,7 +91,7 @@ public sealed class PanelViewModel : ObservableObject
         }
     }
     public string EmptyTitle => IsActiveInbox ? "桌面很整洁" : "把桌面图标拖到这里";
-    public string EmptySubtitle => IsActiveInbox ? "点上方“收拢散落”整理未分组文件，或等待定时自动收拢" : "只改变分组，文件位置不变";
+    public string EmptySubtitle => IsActiveInbox ? "点上方“收拢散落”整理未分组文件\n或等待定时自动收拢" : "只改变分组，文件位置不变";
     public double TileWidth => IsList ? Width - 28 : 100;
     public double TileHeight => IsList ? Math.Max(34, IconSize + 10) : 100;
     public string Title => Active.Name;

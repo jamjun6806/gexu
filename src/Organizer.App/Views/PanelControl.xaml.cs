@@ -205,6 +205,15 @@ public partial class PanelControl : UserControl
         var clearItem = new MenuItem { Header = $"清除“永不收拢”名单 ({ignoredCount})", IsEnabled = ignoredCount > 0 };
         clearItem.Click += (_, _) => workspace.UpdateAutoOrganizeSchedule(clearIgnored: true);
         menu.Items.Add(clearItem);
+        menu.Items.Add(new Separator());
+        var restoreAllItem = new MenuItem
+        {
+            Header = $"将待整理项目全部放回桌面 ({Panel.AvailableItemCount})",
+            IsEnabled = Panel.AvailableItemCount > 0,
+            ToolTip = "不删除文件，把待整理里的项目全部退回原生桌面"
+        };
+        restoreAllItem.Click += (_, _) => workspace.RestoreAllInboxToDesktop();
+        menu.Items.Add(restoreAllItem);
         menu.IsOpen = true;
     }
     private void OnTabDown(object sender, MouseButtonEventArgs e)
