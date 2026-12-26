@@ -49,5 +49,70 @@ internal static class IconChecks
         monitor.Dispose(); monitor.SignalChange();
         Thread.Sleep(150);
         check(calls == 2, "disposed change monitoring ignores later events and pending timers");
+        CheckIconNormalization(check);
+        CheckRecycleBinMonitorCoalescing(check);
+    }
+
+    private static void CheckIconNormalization(Action<bool, string> check)
+    {
+        using var padded32 = new System.Drawing.Bitmap(64, 64, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(padded32))
+            g.FillRectangle(System.Drawing.Brushes.Gold, 2, 4, 28, 22);
+        var cropped32 = IconProvider.NormalizeIconBitmap(padded32);
+        try
+        {
+            check(cropped32.Width == 32 && cropped32.Height == 32 && cropped32.GetPixel(10, 10).A == 255,
+                "a 32x32 icon drawn in the top-left corner of a 64x64 canvas is cropped cleanly to 32x32");
+        }
+        finally { if (!ReferenceEquals(cropped32, padded32)) cropped32.Dispose(); }
+
+        using var padded16 = new System.Drawing.Bitmap(64, 64, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(padded16))
+            g.FillRectangle(System.Drawing.Brushes.Gold, 1, 2, 13, 12);
+        var cropped16 = IconProvider.NormalizeIconBitmap(padded16);
+        try
+        {
+            check(cropped16.Width == 16 && cropped16.Height == 16 && cropped16.GetPixel(5, 5).A == 255,
+                "a 16x16 icon drawn in the top-left corner of a 64x64 canvas is cropped cleanly to 16x16");
+        }
+        finally { if (!ReferenceEquals(cropped16, padded16)) cropped16.Dispose(); }
+
+        using var full = new System.Drawing.Bitmap(64, 64, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(full))
+            g.FillRectangle(System.Drawing.Brushes.OrangeRed, 9, 4, 46, 56);
+        var keptFull = IconProvider.NormalizeIconBitmap(full);
+        check(ReferenceEquals(keptFull, full), "a normal 64x64 icon is kept unchanged");
+
+        using var empty = new System.Drawing.Bitmap(64, 64, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var keptEmpty = IconProvider.NormalizeIconBitmap(empty);
+        check(ReferenceEquals(keptEmpty, empty), "a fully transparent icon canvas is kept unchanged without crashing");
+    }
+
+    private static void CheckRecycleBinMonitorCoalescing(Action<bool, string> check)
+    {
+        using var first = new ManualResetEventSlim();
+        using var finish = new ManualResetEventSlim();
+        using var second = new ManualResetEventSlim();
+        var calls = 0;
+        using var monitor = new RecycleBinMonitor(() =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) { first.Set(); finish.Wait(TimeSpan.FromSeconds(3)); }
+            else second.Set();
+        }, observeShell: false);
+        monitor.SignalChange();
+        try
+        {
+            check(first.Wait(TimeSpan.FromSeconds(2)), "Recycle Bin event dispatch does not require periodic polling");
+            for (var i = 0; i < 100; i++) monitor.SignalChange();
+            check(calls == 1, "a Recycle Bin event burst cannot overlap an active callback");
+        }
+        finally { finish.Set(); }
+        check(second.Wait(TimeSpan.FromSeconds(2)) && calls == 2, "Recycle Bin events arriving during processing coalesce into one trailing refresh");
+        monitor.Dispose();
+        monitor.SignalChange();
+        Thread.Sleep(220);
+        check(calls == 2, "disposed Recycle Bin monitoring ignores later events and pending timers");
+        using (var liveMonitor = new RecycleBinMonitor(() => { }, observeShell: true))
+            check(liveMonitor.IsObserving, "Recycle Bin Shell notification monitor registers and disposes cleanly");
     }
 }

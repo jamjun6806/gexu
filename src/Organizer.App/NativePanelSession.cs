@@ -31,6 +31,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     private IDesktopSurfaceHost? _host;
     private IRecoveryWatch? _guard;
     private DesktopChangeMonitor? _changes;
+    private RecycleBinMonitor? _recycleMonitor;
     private CancellationTokenSource _startup = new();
     private Task? _stopTask;
     private HashSet<string>? _projectedGroups;
@@ -91,7 +92,12 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
             Active = true; _workspace.LayoutChanged += LayoutChanged;
             await UpdateProjectionAsync(generation);
             if (!Current(generation) || !Active) return;
-            if (_dependencies.ObserveChanges) _changes = new(() => Application.Current.Dispatcher.BeginInvoke(() => _ = _workspace.RefreshAsync()));
+            if (_dependencies.ObserveChanges)
+            {
+                var dispatcher = Application.Current.Dispatcher;
+                _changes = new(() => dispatcher.BeginInvoke(() => { if (Current(generation)) _ = _workspace.RefreshAsync(); }));
+                _recycleMonitor = new(() => dispatcher.BeginInvoke(() => { if (Current(generation)) _ = _workspace.RefreshRecycleIconAsync(); }));
+            }
             if (_dependencies.Heartbeat) _timer.Start();
             File.WriteAllText(Path.Combine(_directory, "session-ready.json"), System.Text.Json.JsonSerializer.Serialize(new
                 { ProcessId = Environment.ProcessId, ReadyAt = DateTimeOffset.Now, NativeItemsApplied = true, PanelMaterialReady = true, Material = "Translucent", ScenePresented = true }));
@@ -253,7 +259,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     {
         Active = false; ++_generation; _timer.Stop(); _workspace.LayoutChanged -= LayoutChanged;
         _tabIcons.Clear();
-        _changes?.Dispose(); _changes = null; File.Delete(Path.Combine(_directory, "session-ready.json"));
+        _changes?.Dispose(); _changes = null; _recycleMonitor?.Dispose(); _recycleMonitor = null; File.Delete(Path.Combine(_directory, "session-ready.json"));
         foreach (var window in _windows.Values.ToArray()) window.SetItemsPresented(false);
         var restored = true;
         try

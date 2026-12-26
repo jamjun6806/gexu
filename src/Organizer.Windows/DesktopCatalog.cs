@@ -66,9 +66,10 @@ public sealed class DesktopCatalog(StaExecutor executor, NativeShellItems? proje
     private static DesktopItem Describe(IShellFolder folder, IFolderView? view, NativeDesktop? desktop, nint pidl, out PointD? nativePoint)
     {
         var location = NativeMethods.PidlName(pidl, 0x80028000); var name = NativeMethods.PidlName(pidl, 0);
-        uint attributes = 0x20000000 | 0x40000000 | 0x10000;
+        uint attributes = 0x20000000 | 0x40000000 | 0x10000 | 0x00400000;
         Marshal.ThrowExceptionForHR(folder.GetAttributesOf(1, [pidl], ref attributes));
-        var kind = (attributes & 0x40000000) == 0 ? ItemKind.System : (attributes & 0x10000) != 0 ? ItemKind.Shortcut : (attributes & 0x20000000) != 0 ? ItemKind.Folder : ItemKind.File;
+        // Archives such as .zip expose both SFGAO_FOLDER and SFGAO_STREAM; treat them as files for shared type icons.
+        var kind = (attributes & 0x40000000) == 0 ? ItemKind.System : (attributes & 0x10000) != 0 ? ItemKind.Shortcut : (attributes & 0x20000000) != 0 && (attributes & 0x00400000) == 0 ? ItemKind.Folder : ItemKind.File;
         nativePoint = null; PointD? position = null;
         if (view is not null && desktop is not null && view.GetItemPosition(pidl, out var point) == 0)
         {

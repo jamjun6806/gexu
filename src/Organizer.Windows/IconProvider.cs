@@ -32,10 +32,15 @@ public sealed class IconProvider(StaExecutor executor)
         try
         {
             using var icon = Icon.FromHandle(info.Icon); using var bitmap = icon.ToBitmap();
-            using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
-            var bytes = stream.ToArray(); _cache[key] = bytes; _order.Enqueue(key);
-            while (_cache.Count > 512 && _order.TryDequeue(out var removed)) _cache.TryRemove(removed, out _);
-            return bytes;
+            var normalized = NormalizeIconBitmap(bitmap);
+            try
+            {
+                using var stream = new MemoryStream(); normalized.Save(stream, ImageFormat.Png);
+                var bytes = stream.ToArray(); _cache[key] = bytes; _order.Enqueue(key);
+                while (_cache.Count > 512 && _order.TryDequeue(out var removed)) _cache.TryRemove(removed, out _);
+                return bytes;
+            }
+            finally { if (!ReferenceEquals(normalized, bitmap)) normalized.Dispose(); }
         }
         finally { NativeMethods.DestroyIcon(info.Icon); }
     }
@@ -82,15 +87,57 @@ public sealed class IconProvider(StaExecutor executor)
             {
                 using var icon = Icon.FromHandle(info.Icon);
                 using var bitmap = icon.ToBitmap();
-                using var stream = new MemoryStream(); bitmap.Save(stream, ImageFormat.Png);
-                var bytes = stream.ToArray();
-                _cache[key] = bytes; _order.Enqueue(key);
-                while (_cache.Count > 512 && _order.TryDequeue(out var removed)) _cache.TryRemove(removed, out _);
-                return bytes;
+                var normalized = NormalizeIconBitmap(bitmap);
+                try
+                {
+                    using var stream = new MemoryStream(); normalized.Save(stream, ImageFormat.Png);
+                    var bytes = stream.ToArray();
+                    _cache[key] = bytes; _order.Enqueue(key);
+                    while (_cache.Count > 512 && _order.TryDequeue(out var removed)) _cache.TryRemove(removed, out _);
+                    return bytes;
+                }
+                finally { if (!ReferenceEquals(normalized, bitmap)) normalized.Dispose(); }
             }
             finally { NativeMethods.DestroyIcon(info.Icon); }
         }
         finally { if (pidl != 0) Marshal.FreeCoTaskMem(pidl); }
     }
+    internal static Bitmap NormalizeIconBitmap(Bitmap source)
+    {
+        var width = source.Width;
+        var height = source.Height;
+        if (width < 32 || height < 32) return source;
+        var rect = new Rectangle(0, 0, width, height);
+        var data = source.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int minX = width, minY = height, maxX = -1, maxY = -1;
+        try
+        {
+            var rowBytes = width * 4;
+            var row = new byte[rowBytes];
+            for (var y = 0; y < height; y++)
+            {
+                Marshal.Copy(data.Scan0 + y * data.Stride, row, 0, rowBytes);
+                for (var x = 0; x < width; x++)
+                {
+                    if (row[x * 4 + 3] <= 8) continue;
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        finally { source.UnlockBits(data); }
+        if (maxX < minX || maxY < minY) return source;
+        var maxAllowed = Math.Min(width, height) * 3;
+        foreach (var cell in new[] { 16, 20, 24, 32, 40, 48 })
+        {
+            if (cell * 4 > maxAllowed) break;
+            if (maxX < cell && maxY < cell && minX < cell / 2 && minY < cell / 2)
+                return source.Clone(new Rectangle(0, 0, cell, cell), PixelFormat.Format32bppArgb);
+        }
+        return source;
+    }
+
     public void Clear() { _cache.Clear(); while (_order.TryDequeue(out _)) { } }
 }
