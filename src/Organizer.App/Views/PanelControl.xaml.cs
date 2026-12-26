@@ -202,17 +202,16 @@ public partial class PanelControl : UserControl
         menu.Items.Add(new Separator());
         AddToggle("散落满 8 个自动收拢", settings.CountThreshold > 0, () => workspace.UpdateAutoOrganizeSchedule(countThreshold: settings.CountThreshold > 0 ? 0 : 8));
         var ignoredCount = settings.IgnoredItemIds.Count;
-        var clearItem = new MenuItem { Header = $"清除“永不收拢”名单 ({ignoredCount})", IsEnabled = ignoredCount > 0 };
-        clearItem.Click += (_, _) => workspace.UpdateAutoOrganizeSchedule(clearIgnored: true);
+        var clearItem = MenuIcons.CreateItem($"清除“永不收拢”名单 ({ignoredCount})", () => workspace.UpdateAutoOrganizeSchedule(clearIgnored: true), MenuIcons.Clear());
+        clearItem.IsEnabled = ignoredCount > 0;
         menu.Items.Add(clearItem);
         menu.Items.Add(new Separator());
-        var restoreAllItem = new MenuItem
-        {
-            Header = $"将待整理项目全部放回桌面 ({Panel.AvailableItemCount})",
-            IsEnabled = Panel.AvailableItemCount > 0,
-            ToolTip = "不删除文件，把待整理里的项目全部退回原生桌面"
-        };
-        restoreAllItem.Click += (_, _) => workspace.RestoreAllInboxToDesktop();
+        var restoreAllItem = MenuIcons.CreateItem(
+            $"将待整理项目全部放回桌面 ({Panel.AvailableItemCount})",
+            () => workspace.RestoreAllInboxToDesktop(),
+            MenuIcons.RestoreDesktop(),
+            toolTip: "不删除文件，把待整理里的项目全部退回原生桌面");
+        restoreAllItem.IsEnabled = Panel.AvailableItemCount > 0;
         menu.Items.Add(restoreAllItem);
         menu.IsOpen = true;
     }
@@ -234,7 +233,7 @@ public partial class PanelControl : UserControl
     internal ContextMenu BuildTitleMenu(FrameworkElement anchor, Guid collectionId)
     {
         var menu = new ContextMenu { PlacementTarget = anchor };
-        SurfaceWindow.Add(menu, "重命名", () => QueueRename(collectionId));
+        menu.Items.Add(MenuIcons.CreateItem("重命名", () => QueueRename(collectionId), MenuIcons.Rename()));
         return menu;
     }
     private void OnTabRightDown(object sender, MouseButtonEventArgs e)

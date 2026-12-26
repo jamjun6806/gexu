@@ -35,9 +35,20 @@ internal static partial class UiSmokeChecks
             var settings = (FrameworkElement)control.FindName("SettingsButton");
             var menu = PanelMenu.Build(panel, workspace, control);
             var firstItem = menu.Items[0];
+            var menuItems = menu.Items.OfType<MenuItem>().ToArray();
+            Check(menu.OverridesDefaultStyle && menuItems.Length == 7 && menuItems.All(item => item.OverridesDefaultStyle && item.Icon is not null)
+                && Equals(menuItems[3].Tag, "Danger") && Equals(menuItems[4].Tag, "Danger"),
+                "all partition menu items use custom style with vector icons and mark dissolve actions as danger");
+            var icoPath = Path.Combine(AppContext.BaseDirectory, "Gexu.ico");
+            var icoBytes = File.Exists(icoPath) ? File.ReadAllBytes(icoPath) : [];
+            Check(icoBytes.Length > 22 && BitConverter.ToUInt16(icoBytes, 0) == 0 && BitConverter.ToUInt16(icoBytes, 2) == 1 && BitConverter.ToUInt16(icoBytes, 4) >= 5,
+                "packaged Gexu.ico is a valid multi-size Windows icon");
             Check(menu.PlacementTarget == control, "partition background anchors its operation menu to the partition");
             PanelMenu.Open(panel, workspace, settings);
             var settingsMenu = PanelMenu.Build(panel, workspace, settings);
+            await Render();
+            Check(!settingsMenu.HasDropShadow,
+                "opened partition context menu omits the legacy system drop shadow");
             Check(ReferenceEquals(menu, settingsMenu) && ReferenceEquals(firstItem, settingsMenu.Items[0])
                 && menu.PlacementTarget == settings && menu.IsOpen,
                 "partition background and settings button share their menu items and use the latest anchor");

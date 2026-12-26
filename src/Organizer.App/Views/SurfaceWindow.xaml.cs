@@ -145,7 +145,7 @@ public partial class SurfaceWindow : ItemWindow, System.ComponentModel.INotifyPr
         return menu;
     }
     internal static void Add(System.Windows.Controls.ContextMenu menu, string title, Action action)
-    { var item = new System.Windows.Controls.MenuItem { Header = title }; item.Click += (_, _) => action(); menu.Items.Add(item); }
+        => menu.Items.Add(MenuIcons.CreateItem(title, action));
     private void OnBackgroundDown(object sender, MouseButtonEventArgs e)
     {
         if (e.Handled || FindPanel(e.OriginalSource as DependencyObject) is not null) return;

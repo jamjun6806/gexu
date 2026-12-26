@@ -36,29 +36,29 @@ internal static class PanelMenu
     private static ContextMenu Create(PanelViewModel panel, WorkspaceViewModel workspace)
     {
         var menu = new ContextMenu();
-        void Add(string title, Action action) => SurfaceWindow.Add(menu, title, () =>
-        {
-            if (menu.PlacementTarget is not null) action();
-        });
+        void Add(string title, Action action, UIElement? icon = null, bool danger = false, string? toolTip = null)
+            => menu.Items.Add(MenuIcons.CreateItem(title, () =>
+            {
+                if (menu.PlacementTarget is not null) action();
+            }, icon, danger, toolTip));
         void Edit(Action action) { try { action(); workspace.RebuildPanels(); workspace.Changed(); } catch (Exception e) { workspace.Report(e); } }
-        Add("新建分区", () => workspace.CreateDefaultPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)));
+        Add("新建分区", () => workspace.CreateDefaultPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)), MenuIcons.NewPanel());
         Add("增加分类", () => Edit(() =>
         {
             var names = panel.Tabs.Select(t => t.Name).ToHashSet();
             var name = "待命名分类";
             for (var i = 2; names.Contains(name); i++) name = "待命名分类 " + i;
             workspace.Service.AddCollection(panel.Id, name);
-        }));
+        }), MenuIcons.AddCategory());
         Add("重命名当前分类", () =>
         {
             if (FindPanel(menu.PlacementTarget) is { } control) control.QueueRename(panel.Active.Id);
-        });
-        Add("解散分区", () => Edit(() => workspace.Service.DeletePanel(panel.Id)));
-        Add("解散分类", () => Edit(() => workspace.Service.DeleteCollection(panel.Model.ActiveCollectionId)));
-        foreach (var item in menu.Items.OfType<MenuItem>().Skip(3).Take(2)) item.ToolTip = "文件回到桌面，原文件保留";
+        }, MenuIcons.Rename());
+        Add("解散分区", () => Edit(() => workspace.Service.DeletePanel(panel.Id)), MenuIcons.Dissolve(), danger: true, toolTip: "文件回到桌面，原文件保留");
+        Add("解散分类", () => Edit(() => workspace.Service.DeleteCollection(panel.Model.ActiveCollectionId)), MenuIcons.Dissolve(), danger: true, toolTip: "文件回到桌面，原文件保留");
         menu.Items.Add(new Separator());
-        Add("打开待整理区", () => workspace.EnsureInboxPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)));
-        Add("收拢散落文件", () => workspace.SweepDesktopToInbox(manual: true));
+        Add("打开待整理区", () => workspace.EnsureInboxPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)), MenuIcons.Inbox());
+        Add("收拢散落文件", () => workspace.SweepDesktopToInbox(manual: true), MenuIcons.Sweep());
         return menu;
     }
 

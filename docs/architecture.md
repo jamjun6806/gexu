@@ -242,6 +242,10 @@ Panel.IsCollapsed 是兼容旧 JSON 的可选元数据字段，旧配置默认�
 - **行内操作与安全**：待整理列表每行右侧提供建议分入按钮、目标选择菜单（含“放回桌面”与“放回桌面且永不自动收拢”）以及回收站删除按钮。删除仍经由 `IShellActions` / `IFileOperation` 移入 Windows 回收站。顶部操作条提供“收拢散落”“按建议分入”“撤销”（支持 `Ctrl+Z`）与“定时设置”（含“将待整理项目全部放回桌面”）。
 - **兼容性**：`FormatVersion` 保持 `1`；`Collection.IsInbox` 与 `Workspace.AutoOrganize` 均为带安全默认值的可选字段，旧版 `workspace.db` 无需破坏性迁移即可加载。
 
+## 品牌图标与深色圆角菜单（2026-12-26）
+
+应用图标替换为全新设计的「流光折页」透明圆角徽标（`Assets/gexu.png` 512×512、`Assets/Gexu.ico` 含 16/24/32/48/64/128/256px 无损 PNG 帧、`Assets/gexu.svg`）。格序自绘的全部右键与下拉菜单（分区菜单、分类标题菜单、定时与目标选择菜单、系统托盘菜单）统一升级为 Windows 11 深色圆角半透明现代样式，配备线条小图标、圆角悬停高亮与危险操作微红提示；托盘菜单启用 `DWMWA_WINDOW_CORNER_PREFERENCE` 原生圆角并优先加载程序目录 `Gexu.ico`。桌面文件本身右键仍直接调用 Windows 原生 Shell 菜单，保证第三方扩展完整可用。
+
 ## 历史演进归档
 
 已被现行契约替代的早期窗口呈现（2026-10-23/24 非 layered 不透明窗口、v3/v4/v8/v9 历史版本差异）已完整迁至 [architecture-history.md](architecture-history.md)；仍沿用的核心安全契约已提炼回本文件。

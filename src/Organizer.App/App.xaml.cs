@@ -122,12 +122,13 @@ public partial class App : Application
     {
         if (_workspace is null) return;
         var menu = new System.Windows.Controls.ContextMenu();
-        SurfaceWindow.Add(menu, "新建分区", CreatePanel);
-        SurfaceWindow.Add(menu, "打开待整理区", OpenInbox);
-        SurfaceWindow.Add(menu, "立即收拢散落文件", SweepInbox);
-        var startup = new System.Windows.Controls.MenuItem { Header = "开机启动", IsCheckable = true, IsChecked = _workspace.Service.State.RunAtStartup };
-        startup.Click += (_, _) => SetStartup(startup.IsChecked); menu.Items.Add(startup);
-        SurfaceWindow.Add(menu, "退出桌面整理", Quit); menu.IsOpen = true;
+        menu.Items.Add(MenuIcons.CreateItem("新建分区", CreatePanel, MenuIcons.NewPanel()));
+        menu.Items.Add(MenuIcons.CreateItem("打开待整理区", OpenInbox, MenuIcons.Inbox()));
+        menu.Items.Add(MenuIcons.CreateItem("立即收拢散落文件", SweepInbox, MenuIcons.Sweep()));
+        menu.Items.Add(new System.Windows.Controls.Separator());
+        menu.Items.Add(MenuIcons.CreateToggle("开机启动", _workspace.Service.State.RunAtStartup, () => SetStartup(!_workspace.Service.State.RunAtStartup)));
+        menu.Items.Add(MenuIcons.CreateItem("退出桌面整理", Quit, MenuIcons.Exit(), danger: true));
+        menu.IsOpen = true;
     }
     public void SetStartup(bool enabled)
     {

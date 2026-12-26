@@ -126,12 +126,12 @@ public partial class ItemTile : UserControl
             foreach (var (collectionId, displayName, _) in targets)
             {
                 var header = item.SuggestedCollectionId == collectionId ? "★ " + displayName : displayName;
-                SurfaceWindow.Add(menu, header, () => surface.Workspace.MoveInboxItemToCollection(item, collectionId));
+                menu.Items.Add(MenuIcons.CreateItem(header, () => surface.Workspace.MoveInboxItemToCollection(item, collectionId), MenuIcons.Folder()));
             }
         }
         menu.Items.Add(new Separator());
-        SurfaceWindow.Add(menu, "放回桌面（取消分组）", () => surface.Workspace.RestoreFromInboxToDesktop(item, false));
-        SurfaceWindow.Add(menu, "放回桌面且永不自动收拢", () => surface.Workspace.RestoreFromInboxToDesktop(item, true));
+        menu.Items.Add(MenuIcons.CreateItem("放回桌面（取消分组）", () => surface.Workspace.RestoreFromInboxToDesktop(item, false), MenuIcons.RestoreDesktop()));
+        menu.Items.Add(MenuIcons.CreateItem("放回桌面且永不自动收拢", () => surface.Workspace.RestoreFromInboxToDesktop(item, true), MenuIcons.Ignore()));
         return menu;
     }
     private void OpenTargetPicker(ItemViewModel item, ItemWindow surface, FrameworkElement anchor)
