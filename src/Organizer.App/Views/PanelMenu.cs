@@ -55,7 +55,10 @@ internal static class PanelMenu
         });
         Add("解散分区", () => Edit(() => workspace.Service.DeletePanel(panel.Id)));
         Add("解散分类", () => Edit(() => workspace.Service.DeleteCollection(panel.Model.ActiveCollectionId)));
-        foreach (var item in menu.Items.OfType<MenuItem>().Skip(3)) item.ToolTip = "文件回到桌面，原文件保留";
+        foreach (var item in menu.Items.OfType<MenuItem>().Skip(3).Take(2)) item.ToolTip = "文件回到桌面，原文件保留";
+        menu.Items.Add(new Separator());
+        Add("打开待整理区", () => workspace.EnsureInboxPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)));
+        Add("收拢散落文件", () => workspace.SweepDesktopToInbox(manual: true));
         return menu;
     }
 

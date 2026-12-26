@@ -9,11 +9,15 @@ namespace Organizer.App.Views;
 public partial class ItemTile : UserControl
 {
     private Point _start;
+    private string? _pressedInboxItemId;
+    private Guid? _pressedInboxCollectionId;
     private ItemViewModel? _iconItem;
     public static readonly DependencyProperty IconSizeProperty = DependencyProperty.Register(nameof(IconSize), typeof(double), typeof(ItemTile), new PropertyMetadata(36.0));
     public static readonly DependencyProperty IsListProperty = DependencyProperty.Register(nameof(IsList), typeof(bool), typeof(ItemTile), new PropertyMetadata(false, LayoutChanged));
+    public static readonly DependencyProperty IsInboxRowProperty = DependencyProperty.Register(nameof(IsInboxRow), typeof(bool), typeof(ItemTile), new PropertyMetadata(false, LayoutChanged));
     public double IconSize { get => (double)GetValue(IconSizeProperty); set => SetValue(IconSizeProperty, value); }
     public bool IsList { get => (bool)GetValue(IsListProperty); set => SetValue(IsListProperty, value); }
+    public bool IsInboxRow { get => (bool)GetValue(IsInboxRowProperty); set => SetValue(IsInboxRowProperty, value); }
     public ItemTile()
     {
         InitializeComponent();
@@ -32,6 +36,7 @@ public partial class ItemTile : UserControl
         tile.Label.TextWrapping = tile.IsList ? TextWrapping.NoWrap : TextWrapping.Wrap;
         tile.Chrome.Margin = tile.IsList ? new(1, 0, 1, 0) : new(3);
         tile.Chrome.Padding = tile.IsList ? new(6, 3, 6, 3) : new(5);
+        tile.InboxActions.Visibility = tile.IsList && tile.IsInboxRow ? Visibility.Visible : Visibility.Collapsed;
     }
     private ItemWindow? Surface => Window.GetWindow(this) as ItemWindow;
     private ItemViewModel? Item => DataContext as ItemViewModel;
@@ -57,6 +62,11 @@ public partial class ItemTile : UserControl
     internal bool IsMarqueeBackground(Point point)
     {
         if (!IsList || Label.ActualWidth <= 0 || point.X < 0 || point.X >= ActualWidth) return false;
+        if (InboxActions.Visibility == Visibility.Visible)
+        {
+            var actionsOrigin = InboxActions.TranslatePoint(new Point(), this);
+            if (point.X >= actionsOrigin.X - 4) return false;
+        }
         var origin = Label.TranslatePoint(new Point(), this);
         var text = new System.Windows.Media.FormattedText(Label.Text ?? "", System.Globalization.CultureInfo.CurrentUICulture,
             Label.FlowDirection, new System.Windows.Media.Typeface(Label.FontFamily, Label.FontStyle, Label.FontWeight, Label.FontStretch),
@@ -64,8 +74,77 @@ public partial class ItemTile : UserControl
         var end = origin.X + Math.Min(Label.ActualWidth, text.WidthIncludingTrailingWhitespace) + 8;
         return point.X > end;
     }
+    private bool IsInboxActionSource(DependencyObject? source)
+    {
+        while (source is not null && source != this)
+        {
+            if (source == InboxActions) return true;
+            source = source is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source);
+        }
+        return false;
+    }
+    private void OnInboxButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _pressedInboxItemId = Item?.Id;
+        _pressedInboxCollectionId = FindPanel()?.Active.Id;
+    }
+    private bool MatchesPressedInboxItem(ItemViewModel item)
+    {
+        if (_pressedInboxItemId is null) return !item.Missing;
+        var matched = string.Equals(_pressedInboxItemId, item.Id, StringComparison.Ordinal)
+            && (_pressedInboxCollectionId is null || FindPanel()?.Active.Id == _pressedInboxCollectionId)
+            && !item.Missing;
+        _pressedInboxItemId = null;
+        _pressedInboxCollectionId = null;
+        return matched;
+    }
+    private void OnSuggestClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (Item is not { } item || Surface is not { } surface || !MatchesPressedInboxItem(item)) return;
+        if (item.HasSuggestion && item.SuggestedCollectionId is { } targetId)
+            surface.Workspace.MoveInboxItemToCollection(item, targetId);
+        else OpenTargetPicker(item, surface, (FrameworkElement)sender);
+    }
+    private void OnPickTargetClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (Item is not { } item || Surface is not { } surface || !MatchesPressedInboxItem(item)) return;
+        OpenTargetPicker(item, surface, (FrameworkElement)sender);
+    }
+    internal ContextMenu BuildTargetPicker(ItemViewModel item, ItemWindow surface, FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor };
+        var targets = surface.Workspace.TargetCollections;
+        if (targets.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "请先新建一个正式分区", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var (collectionId, displayName, _) in targets)
+            {
+                var header = item.SuggestedCollectionId == collectionId ? "★ " + displayName : displayName;
+                SurfaceWindow.Add(menu, header, () => surface.Workspace.MoveInboxItemToCollection(item, collectionId));
+            }
+        }
+        menu.Items.Add(new Separator());
+        SurfaceWindow.Add(menu, "放回桌面（取消分组）", () => surface.Workspace.RestoreFromInboxToDesktop(item, false));
+        SurfaceWindow.Add(menu, "放回桌面且永不自动收拢", () => surface.Workspace.RestoreFromInboxToDesktop(item, true));
+        return menu;
+    }
+    private void OpenTargetPicker(ItemViewModel item, ItemWindow surface, FrameworkElement anchor)
+        => BuildTargetPicker(item, surface, anchor).IsOpen = true;
+    private async void OnDeleteItemClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (Item is not { } item || Surface is not { } surface || !MatchesPressedInboxItem(item)) return;
+        await surface.Actions.DeleteAsync([item]);
+    }
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (IsInboxActionSource(e.OriginalSource as DependencyObject)) return;
         if (Item is not { } item || Surface is not { } surface) return;
         var additive = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         _collapseSelectionOnUp = !additive && item.IsSelected && surface.Workspace.Selected().Length > 1;
@@ -77,12 +156,14 @@ public partial class ItemTile : UserControl
     private bool _collapseSelectionOnUp;
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsInboxActionSource(e.OriginalSource as DependencyObject)) return;
         if (_collapseSelectionOnUp && Item is { } item && Surface is { } surface) surface.Workspace.SelectOnly(item);
         _collapseSelectionOnUp = false;
         if (IsMouseCaptured) ReleaseMouseCapture(); e.Handled = true;
     }
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
+        if (IsInboxActionSource(e.OriginalSource as DependencyObject)) return;
         if (!IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed || Item is not { IsSelected: true } || Surface is not { } surface) return;
         var current = e.GetPosition(this);
         if (Math.Abs(current.X - _start.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(current.Y - _start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -115,10 +196,12 @@ public partial class ItemTile : UserControl
     }
     private void OnRightDown(object sender, MouseButtonEventArgs e)
     {
+        if (IsInboxActionSource(e.OriginalSource as DependencyObject)) { e.Handled = true; return; }
         if (Item is { } item && Surface is { } surface) { surface.Workspace.Select(item, false); surface.ActivePanel = FindPanel(); e.Handled = true; }
     }
     private void OnRightUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsInboxActionSource(e.OriginalSource as DependencyObject)) { e.Handled = true; return; }
         if (Item is not { } item || Surface is not { } surface) return;
         e.Handled = true;
         surface.Actions.ShowSystemMenu(item, PointToScreen(e.GetPosition(this)));

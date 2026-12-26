@@ -35,7 +35,7 @@ internal sealed class ListResizeFrame
     }
 
     private static bool Eligible(PanelControl control, PanelViewModel panel) =>
-        panel.IsList && !panel.IsEmpty && !panel.IsSearchOpen && !control.IsEditingTitle &&
+        panel.IsList && !panel.IsActiveInbox && !panel.IsEmpty && !panel.IsSearchOpen && !control.IsEditingTitle &&
         !panel.IsMergeTarget && control.ItemBody.Opacity == 1 && !control.ItemBody.IsMouseOver &&
         !control.HeaderBar.IsMouseOver && !control.TabInsertionMarker.IsVisible &&
         control.InsertionMarker.Visibility != Visibility.Visible && control.MarqueeBox.Visibility != Visibility.Visible;

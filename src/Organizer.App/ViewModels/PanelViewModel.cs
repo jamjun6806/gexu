@@ -67,6 +67,31 @@ public sealed class PanelViewModel : ObservableObject
     public double IconSize => Model.IconSize;
     public bool Locked => Model.Locked;
     public bool IsList => Model.View == ItemView.List;
+    public bool IsActiveInbox => Active.IsInbox;
+    public bool ShowInboxRowActions => IsActiveInbox && IsList;
+    public int EligibleSweepCount => _owner.EligibleManualSweepCount;
+    public string SweepButtonText => EligibleSweepCount > 0 ? $"收拢散落 ({EligibleSweepCount})" : "收拢散落";
+    public int SuggestedItemCount => IsActiveInbox ? Active.ItemIds.Count(id => _owner.FindItem(id) is { Missing: false, HasSuggestion: true }) : 0;
+    public bool CanAcceptAllSuggestions => SuggestedItemCount > 0;
+    public string AcceptAllButtonText => SuggestedItemCount > 0 ? $"一键归位 ({SuggestedItemCount})" : "一键归位";
+    public bool CanUndoAutoOrganize => _owner.CanUndoAutoOrganize;
+    public string UndoHint => _owner.UndoHint;
+    public string ScheduleSummary
+    {
+        get
+        {
+            var s = _owner.AutoOrganize;
+            if (!s.Enabled) return "定时:关闭";
+            if (s.IntervalHours == 6) return "定时:6小时";
+            if (s.IntervalHours == 24) return "定时:每天";
+            if (s.IntervalHours == 72) return "定时:3天";
+            if (s.IntervalHours > 0) return $"定时:{s.IntervalHours}h";
+            if (s.CountThreshold > 0) return $"满{s.CountThreshold}个";
+            return "仅手动";
+        }
+    }
+    public string EmptyTitle => IsActiveInbox ? "桌面很整洁" : "把桌面图标拖到这里";
+    public string EmptySubtitle => IsActiveInbox ? "点上方“收拢散落”整理未分组文件，或等待定时自动收拢" : "只改变分组，文件位置不变";
     public double TileWidth => IsList ? Width - 28 : 100;
     public double TileHeight => IsList ? Math.Max(34, IconSize + 10) : 100;
     public string Title => Active.Name;
@@ -75,7 +100,35 @@ public sealed class PanelViewModel : ObservableObject
     public ObservableCollection<IconRow> Rows { get; } = [];
     public int AvailableItemCount => Active.ItemIds.Count(id => _owner.FindItem(id) is { Missing: false });
     public bool IsEmpty => !HasSearch && AvailableItemCount == 0;
-    public string ItemCount => HasSearch ? $"匹配 {Rows.Sum(row => row.Items.Count)} / {AvailableItemCount} 个项目" : AvailableItemCount + " 个项目";
+    public string ItemCount
+    {
+        get
+        {
+            if (HasSearch) return $"匹配 {Rows.Sum(row => row.Items.Count)} / {AvailableItemCount} 个项目";
+            if (IsActiveInbox)
+            {
+                var suggested = SuggestedItemCount;
+                return suggested > 0 ? $"{AvailableItemCount} 个待整理 · {suggested} 个有建议" : $"{AvailableItemCount} 个待整理";
+            }
+            return AvailableItemCount + " 个项目";
+        }
+    }
+    internal void NotifyInboxState()
+    {
+        Notify(nameof(IsActiveInbox));
+        Notify(nameof(ShowInboxRowActions));
+        Notify(nameof(EligibleSweepCount));
+        Notify(nameof(SweepButtonText));
+        Notify(nameof(SuggestedItemCount));
+        Notify(nameof(CanAcceptAllSuggestions));
+        Notify(nameof(AcceptAllButtonText));
+        Notify(nameof(CanUndoAutoOrganize));
+        Notify(nameof(UndoHint));
+        Notify(nameof(ScheduleSummary));
+        Notify(nameof(EmptyTitle));
+        Notify(nameof(EmptySubtitle));
+        Notify(nameof(ItemCount));
+    }
     public void OpenSearch() => IsSearchOpen = true;
     public void CloseSearch() { SearchText = ""; IsSearchOpen = false; }
     public Brush Background
@@ -101,6 +154,7 @@ public sealed class PanelViewModel : ObservableObject
                     _dragPreviewCollection = null;
                     Model.ActiveCollectionId = id;
                     RefreshActiveCollection();
+                    NotifyInboxState();
                     _owner.Changed();
                 }));
         }

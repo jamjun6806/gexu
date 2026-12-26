@@ -15,6 +15,9 @@ public sealed class ItemViewModel : ObservableObject
     private CancellationTokenSource? _iconRequest;
     private bool? _recycleFull;
     private bool? _displayedRecycleFull;
+    private Guid? _suggestedCollectionId;
+    private string? _suggestedCollectionName;
+    private string? _suggestionReason;
     public ItemViewModel(DesktopItem item, ItemState state, bool missing = false) { _item = item; State = state; Missing = missing; }
     public DesktopItem Item => _item;
     public ItemState State { get; }
@@ -25,6 +28,30 @@ public sealed class ItemViewModel : ObservableObject
     public bool IsSelected { get => _selected; set => Set(ref _selected, value); }
     public bool IsNativePending { get => _nativePending; internal set => Set(ref _nativePending, value); }
     public ImageSource? Icon { get => _icon; private set => Set(ref _icon, value); }
+    public Guid? SuggestedCollectionId => _suggestedCollectionId;
+    public string? SuggestedCollectionName => _suggestedCollectionName;
+    public string? SuggestionReason => _suggestionReason;
+    public bool HasSuggestion => _suggestedCollectionId.HasValue && !string.IsNullOrEmpty(_suggestedCollectionName);
+    public string SuggestionLabel => HasSuggestion ? "→ " + _suggestedCollectionName : "归入 ▾";
+    public string SuggestionTooltip => HasSuggestion
+        ? $"{_suggestionReason}（点击直接转入「{_suggestedCollectionName}」）"
+        : "选择目标分类（系统会记住这次归类习惯）";
+    internal void SetSuggestion(ClassificationSuggestion? suggestion)
+    {
+        var id = suggestion?.CollectionId;
+        var name = suggestion?.CollectionName;
+        var reason = suggestion?.Reason;
+        if (_suggestedCollectionId == id && _suggestedCollectionName == name && _suggestionReason == reason) return;
+        _suggestedCollectionId = id;
+        _suggestedCollectionName = name;
+        _suggestionReason = reason;
+        Notify(nameof(SuggestedCollectionId));
+        Notify(nameof(SuggestedCollectionName));
+        Notify(nameof(SuggestionReason));
+        Notify(nameof(HasSuggestion));
+        Notify(nameof(SuggestionLabel));
+        Notify(nameof(SuggestionTooltip));
+    }
     public double X => State.Position.X;
     public double Y => State.Position.Y;
     public string Detail => Missing ? "文件已移走或暂时不可用，可移出分组" : _item.Kind switch { ItemKind.System => "Windows 系统对象", ItemKind.Shortcut => "快捷方式 · " + Location, _ => Location };

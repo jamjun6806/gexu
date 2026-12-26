@@ -5,6 +5,7 @@
       <local:ItemTile Width="{Binding DataContext.TileWidth, RelativeSource={RelativeSource AncestorType=local:PanelControl}}"
                       Height="{Binding DataContext.TileHeight, RelativeSource={RelativeSource AncestorType=local:PanelControl}}"
                       IsList="{Binding DataContext.IsList, RelativeSource={RelativeSource AncestorType=local:PanelControl}}"
+                      IsInboxRow="{Binding DataContext.ShowInboxRowActions, RelativeSource={RelativeSource AncestorType=local:PanelControl}}"
                       FontSize="{Binding DataContext.FontSize, RelativeSource={RelativeSource AncestorType=local:PanelControl}}"
                       IconSize="{Binding DataContext.IconSize, RelativeSource={RelativeSource AncestorType=local:PanelControl}}" />
     </DataTemplate>
@@ -44,7 +45,7 @@
   <Border x:Name="PanelFrame" Background="{Binding Background}" BorderBrush="{Binding FrameBrush}" BorderThickness="1" CornerRadius="8">
     
   <Grid>
-      <Grid.RowDefinitions><RowDefinition x:Name="HeaderRow" Height="36" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition x:Name="HeaderRow" Height="36" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
       <Grid x:Name="HeaderBar" Margin="1,0" >
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="40" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
         <Thumb x:Name="MoveGrip" Grid.Column="1" Grid.ColumnSpan="2" DragStarted="OnMoveStarted" DragDelta="OnMove" DragCompleted="OnMoveCompleted" Cursor="SizeAll" ToolTip="按住标题栏空白处拖动整个分区"><Thumb.Template><ControlTemplate><Border Background="Transparent" /></ControlTemplate></Thumb.Template></Thumb>
@@ -84,7 +85,47 @@
           </Button>
         </StackPanel>
       </Grid>
-      <Border x:Name="SearchBar" Grid.Row="1" Margin="12,2,12,6" Background="#50303030" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="5">
+      <Border x:Name="InboxBar" Grid.Row="1" Margin="10,2,10,4" Padding="6,4" Background="#36282828" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="6">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsActiveInbox}" Value="True" />
+                  <Condition Binding="{Binding IsCollapsed}" Value="False" />
+                </MultiDataTrigger.Conditions>
+                <Setter Property="Visibility" Value="Visible" />
+              </MultiDataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <DockPanel LastChildFill="False">
+          <Button x:Name="SweepButton" DockPanel.Dock="Left" Content="{Binding SweepButtonText}" Height="24" Padding="8,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Background="#35FFFFFF" Cursor="Hand" Click="OnSweepDesktop" ToolTip="将桌面散落的未分组文件收进待整理（跳过系统图标）" />
+          <Button x:Name="AcceptAllButton" DockPanel.Dock="Left" Content="{Binding AcceptAllButtonText}" IsEnabled="{Binding CanAcceptAllSuggestions}" Height="24" Padding="8,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" Click="OnAcceptAllSuggestions" ToolTip="把所有已有推荐去向的文件一键转入对应分类">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Setter Property="Background" Value="#24FFFFFF" />
+                <Style.Triggers>
+                  <Trigger Property="IsEnabled" Value="True"><Setter Property="Background" Value="#553E9BFF" /></Trigger>
+                  <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+          <Button x:Name="ScheduleButton" DockPanel.Dock="Right" Content="{Binding ScheduleSummary}" Height="24" Padding="7,0" FontSize="11" Foreground="#D8FFFFFF" Background="#24FFFFFF" Cursor="Hand" Click="OnScheduleMenu" ToolTip="配置定时自动收拢策略" />
+          <Button x:Name="UndoButton" DockPanel.Dock="Right" Content="撤销" IsEnabled="{Binding CanUndoAutoOrganize}" ToolTip="{Binding UndoHint}" Height="24" Padding="7,0" Margin="0,0,4,0" FontSize="11" Foreground="#F5F5F5" Background="#24FFFFFF" Cursor="Hand" Click="OnUndoAutoOrganize">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Style.Triggers>
+                  <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+        </DockPanel>
+      </Border>
+      <Border x:Name="SearchBar" Grid.Row="2" Margin="12,2,12,6" Background="#50303030" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="5">
         <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsSearchOpen}" Value="True" /><Condition Binding="{Binding IsCollapsed}" Value="False" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="28" /></Grid.ColumnDefinitions>
@@ -95,7 +136,7 @@
           </Button>
         </Grid>
       </Border>
-      <Grid x:Name="ItemBody" Grid.Row="2" Margin="8,4,5,0" Background="Transparent" ClipToBounds="True" Style="{StaticResource ExpandedOnly}" PreviewMouseLeftButtonDown="OnMarqueeDown" PreviewMouseMove="OnMarqueeMove" PreviewMouseLeftButtonUp="OnMarqueeUp" LostMouseCapture="OnMarqueeCaptureLost">
+      <Grid x:Name="ItemBody" Grid.Row="3" Margin="8,4,5,0" Background="Transparent" ClipToBounds="True" Style="{StaticResource ExpandedOnly}" PreviewMouseLeftButtonDown="OnMarqueeDown" PreviewMouseMove="OnMarqueeMove" PreviewMouseLeftButtonUp="OnMarqueeUp" LostMouseCapture="OnMarqueeCaptureLost">
         <ListBox ItemsSource="{Binding DisplayRows}" Margin="10,0,0,0" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" Focusable="False">
           <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Focusable" Value="False" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
           <ListBox.Style>
@@ -111,14 +152,14 @@
         </ListBox>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False"><StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
           <TextBlock Text="＋" Foreground="#A3A3A3" FontSize="34" HorizontalAlignment="Center" />
-          <TextBlock Text="把桌面图标拖到这里" Foreground="#DEDEDE" Margin="0,8,0,5" />
-          <TextBlock Text="只改变分组，文件位置不变" Foreground="#9A9A9A" FontSize="11" />
+          <TextBlock Text="{Binding EmptyTitle}" Foreground="#DEDEDE" Margin="0,8,0,5" />
+          <TextBlock Text="{Binding EmptySubtitle}" Foreground="#9A9A9A" FontSize="11" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260" />
         </StackPanel>
         <TextBlock x:Name="NoSearchResults" Text="没有匹配的项目" Foreground="#B8B8B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding HasNoSearchResults}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
         <Border Width="10" HorizontalAlignment="Left" Background="Transparent" Cursor="Cross" ToolTip="从这里或文件名右侧空白处拖动框选" />
         <Canvas IsHitTestVisible="False" ClipToBounds="True"><Border x:Name="MarqueeBox" Visibility="Collapsed" Background="#303E9BFF" BorderBrush="#DD8EC9FF" BorderThickness="1" /></Canvas>
       </Grid>
-      <TextBlock x:Name="ItemFooter" Grid.Row="3" Height="20" Style="{StaticResource ExpandedOnly}" Text="{Binding ItemCount}" Margin="16,0,0,0" Foreground="#989898" FontSize="10" VerticalAlignment="Center" />
+      <TextBlock x:Name="ItemFooter" Grid.Row="4" Height="20" Style="{StaticResource ExpandedOnly}" Text="{Binding ItemCount}" Margin="16,0,0,0" Foreground="#989898" FontSize="10" VerticalAlignment="Center" />
 
     </Grid>
   </Border>

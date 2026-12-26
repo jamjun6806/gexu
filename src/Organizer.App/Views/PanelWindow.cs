@@ -288,14 +288,16 @@ public sealed partial class PanelWindow : ItemWindow
         try
         {
             var selected = Workspace.Selected();
+            var activeIds = Panel.Active.ItemIds.ToHashSet(StringComparer.Ordinal);
+            var activeSelected = selected.Where(item => activeIds.Contains(item.Id)).ToArray();
             if (args.Key == Key.Escape) Workspace.ClearSelection();
-            else if (args.Key == Key.Enter && selected.Length == 1) Actions.Open(selected[0]);
-            else if (args.Key == Key.F2 && selected.Length == 1) await Actions.RenameAsync(selected[0]);
-            else if (args.Key == Key.Delete) await Actions.DeleteAsync(selected);
+            else if (args.Key == Key.Enter && activeSelected.Length == 1) Actions.Open(activeSelected[0]);
+            else if (args.Key == Key.F2 && activeSelected.Length == 1) await Actions.RenameAsync(activeSelected[0]);
+            else if (args.Key == Key.Delete && activeSelected.Length > 0) await Actions.DeleteAsync(activeSelected);
             else if (args.Key == Key.F5) await Workspace.RefreshAsync(); // Refresh this partition only; never refresh/hide Explorer.
             else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && args.Key == Key.A)
             { Workspace.ClearSelection(); foreach (var item in Panel.Rows.SelectMany(row => row.Items)) item.IsSelected = true; }
-            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && args.Key == Key.C) Actions.CopyToClipboard(selected);
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && args.Key == Key.C) Actions.CopyToClipboard(activeSelected);
             else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && args.Key == Key.V && Clipboard.ContainsFileDropList())
                 await Workspace.ImportAsync(Clipboard.GetFileDropList().Cast<string>(), Panel.Active.Id, ScreenId, new(16, 16));
             else return;

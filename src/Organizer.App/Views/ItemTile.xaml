@@ -11,10 +11,70 @@
     </Style.Triggers></Style></Border.Style>
     <Grid>
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
       <Path Data="M 4,1 L 14,1 20,7 20,25 4,25 Z M 14,1 L 14,7 20,7" Stroke="#B8B8B8" StrokeThickness="1.2" Width="24" Height="26" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"><Path.Style><Style TargetType="Path"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding Icon}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></Path.Style></Path>
       <Image x:Name="Icon" Grid.ColumnSpan="2" Width="{Binding IconSize, RelativeSource={RelativeSource AncestorType=local:ItemTile}}" Height="{Binding IconSize, RelativeSource={RelativeSource AncestorType=local:ItemTile}}" Source="{Binding Icon}" Margin="0,2,0,4" RenderOptions.BitmapScalingMode="HighQuality" />
       <TextBlock x:Name="Label" Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Name}" Foreground="White" FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=local:ItemTile}}" TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="44" VerticalAlignment="Top"><TextBlock.Effect><DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.7" /></TextBlock.Effect></TextBlock>
+      <StackPanel x:Name="InboxActions" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed">
+        <Button x:Name="SuggestButton" Height="22" Padding="7,0" Margin="0,0,2,0" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" PreviewMouseLeftButtonDown="OnInboxButtonDown" Click="OnSuggestClick" ToolTip="{Binding SuggestionTooltip}" AutomationProperties.Name="{Binding SuggestionLabel}">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="Pill" CornerRadius="4" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                <TextBlock Text="{Binding SuggestionLabel}" MaxWidth="96" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="#704FA6FF" /></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+          <Button.Style>
+            <Style TargetType="Button">
+              <Setter Property="Background" Value="#2AFFFFFF" />
+              <Setter Property="BorderBrush" Value="#38FFFFFF" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasSuggestion}" Value="True">
+                  <Setter Property="Background" Value="#4D3E9BFF" />
+                  <Setter Property="BorderBrush" Value="#8079C0FF" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button x:Name="PickTargetButton" Width="18" Height="22" Padding="0" Margin="0,0,2,0" FontSize="10" Foreground="#D8FFFFFF" Background="#24FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1" Cursor="Hand" PreviewMouseLeftButtonDown="OnInboxButtonDown" Click="OnPickTargetClick" ToolTip="改选其他分类或放回桌面" AutomationProperties.Name="改选目标分类">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="PickBg" CornerRadius="4" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                <TextBlock Text="▾" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" FontSize="10" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PickBg" Property="Background" Value="#45FFFFFF" /></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+          <Button.Style>
+            <Style TargetType="Button">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding HasSuggestion}" Value="True">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Button.Style>
+        </Button>
+        <Button x:Name="DeleteItemButton" Width="22" Height="22" Padding="0" Background="Transparent" Cursor="Hand" PreviewMouseLeftButtonDown="OnInboxButtonDown" Click="OnDeleteItemClick" ToolTip="移到回收站" AutomationProperties.Name="移到回收站">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Border x:Name="DelBg" CornerRadius="4" Background="Transparent">
+                <Path Data="M 3,5 L 13,5 M 6,5 L 6,3 10,3 10,5 M 4.5,5 L 5,13 11,13 11.5,5 M 6.8,7.5 L 6.8,11 M 9.2,7.5 L 9.2,11" Stroke="#CCFFFFFF" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="DelBg" Property="Background" Value="#66D93025" /></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Button.Template>
+        </Button>
+      </StackPanel>
     </Grid>
   </Border>
 </UserControl>

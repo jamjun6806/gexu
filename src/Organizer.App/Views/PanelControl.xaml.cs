@@ -76,8 +76,8 @@ public partial class PanelControl : UserControl
     }
     internal void SetItemsPresented(bool presented)
     {
-        ItemBody.Opacity = ItemFooter.Opacity = presented ? 1 : 0;
-        ItemBody.IsHitTestVisible = presented;
+        InboxBar.Opacity = ItemBody.Opacity = ItemFooter.Opacity = presented ? 1 : 0;
+        InboxBar.IsHitTestVisible = ItemBody.IsHitTestVisible = presented;
     }
     private void OnActivate(object sender, MouseButtonEventArgs e)
     {
@@ -171,7 +171,42 @@ public partial class PanelControl : UserControl
     private void OnCloseSearch(object sender, RoutedEventArgs e) => CloseSearch();
     private void CloseSearch() { Panel.CloseSearch(); SearchButton.Focus(); }
     private void OnSearchKey(object sender, KeyEventArgs e)
-    { if (e.Key == Key.Escape && Panel.IsSearchOpen && !IsEditingTitle) { CloseSearch(); e.Handled = true; } }
+    {
+        if (e.Key == Key.Escape && Panel.IsSearchOpen && !IsEditingTitle) { CloseSearch(); e.Handled = true; return; }
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Panel.IsActiveInbox && !IsEditingTitle && !SearchEditor.IsKeyboardFocused && Panel.CanUndoAutoOrganize)
+        {
+            Surface.Workspace.UndoLastAutoOrganize();
+            e.Handled = true;
+        }
+    }
+    private void OnSweepDesktop(object sender, RoutedEventArgs e) => Surface.Workspace.SweepDesktopToInbox(manual: true);
+    private void OnAcceptAllSuggestions(object sender, RoutedEventArgs e) => Surface.Workspace.AcceptAllInboxSuggestions();
+    private void OnUndoAutoOrganize(object sender, RoutedEventArgs e) => Surface.Workspace.UndoLastAutoOrganize();
+    private void OnScheduleMenu(object sender, RoutedEventArgs e)
+    {
+        var workspace = Surface.Workspace;
+        var settings = workspace.AutoOrganize;
+        var menu = new ContextMenu { PlacementTarget = (FrameworkElement)sender };
+        void AddToggle(string header, bool isChecked, Action action)
+        {
+            var item = new MenuItem { Header = header, IsCheckable = true, IsChecked = isChecked };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+        AddToggle("开启定时自动收拢", settings.Enabled, () => workspace.UpdateAutoOrganizeSchedule(enabled: !settings.Enabled));
+        menu.Items.Add(new Separator());
+        AddToggle("每 6 小时收拢一次", settings.Enabled && settings.IntervalHours == 6, () => workspace.UpdateAutoOrganizeSchedule(enabled: true, intervalHours: 6));
+        AddToggle("每天收拢一次（推荐）", settings.Enabled && settings.IntervalHours == 24, () => workspace.UpdateAutoOrganizeSchedule(enabled: true, intervalHours: 24));
+        AddToggle("每 3 天收拢一次", settings.Enabled && settings.IntervalHours == 72, () => workspace.UpdateAutoOrganizeSchedule(enabled: true, intervalHours: 72));
+        AddToggle("仅手动收拢", !settings.Enabled || settings.IntervalHours == 0 && settings.CountThreshold == 0, () => workspace.UpdateAutoOrganizeSchedule(enabled: false));
+        menu.Items.Add(new Separator());
+        AddToggle("散落满 8 个自动收拢", settings.CountThreshold > 0, () => workspace.UpdateAutoOrganizeSchedule(countThreshold: settings.CountThreshold > 0 ? 0 : 8));
+        var ignoredCount = settings.IgnoredItemIds.Count;
+        var clearItem = new MenuItem { Header = $"清除“永不收拢”名单 ({ignoredCount})", IsEnabled = ignoredCount > 0 };
+        clearItem.Click += (_, _) => workspace.UpdateAutoOrganizeSchedule(clearIgnored: true);
+        menu.Items.Add(clearItem);
+        menu.IsOpen = true;
+    }
     private void OnTabDown(object sender, MouseButtonEventArgs e)
     {
         // Let ButtonBase capture the press. Enter the native move loop only after

@@ -28,8 +28,32 @@ public sealed class Collection
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "新分类";
+    public bool IsInbox { get; set; }
     public List<string> ItemIds { get; set; } = [];
 }
+
+public sealed class HabitEntry
+{
+    public string FeatureKey { get; set; } = "";
+    public Guid CollectionId { get; set; }
+    public double Weight { get; set; }
+    public DateTimeOffset UpdatedUtc { get; set; }
+}
+
+public sealed class AutoOrganizeSettings
+{
+    public bool Enabled { get; set; } = true;
+    public int IntervalHours { get; set; } = 24;
+    public int CountThreshold { get; set; } = 8;
+    public int RecentFileGraceMinutes { get; set; } = 120;
+    public DateTimeOffset? LastSweepUtc { get; set; }
+    public List<string> IgnoredItemIds { get; set; } = [];
+    public List<HabitEntry> Habits { get; set; } = [];
+}
+
+public sealed record ClassificationSuggestion(Guid CollectionId, string CollectionName, string Reason, double Score);
+public sealed record AutoOrganizeUndoItem(string ItemId, Guid? PreviousCollectionId, Guid? ExpectedCurrentCollectionId);
+public sealed record AutoOrganizeUndoEntry(string Description, IReadOnlyList<AutoOrganizeUndoItem> Items, IReadOnlyList<string>? AddedIgnoredIds = null);
 
 public sealed class ItemState
 {
@@ -46,6 +70,7 @@ public sealed class Workspace
     public List<Panel> Panels { get; set; } = [];
     public List<Collection> Collections { get; set; } = [];
     public Dictionary<string, ItemState> Items { get; set; } = new(StringComparer.Ordinal);
+    public AutoOrganizeSettings AutoOrganize { get; set; } = new();
     public bool RunAtStartup { get; set; }
 }
 

@@ -38,6 +38,39 @@ public sealed class WorkspaceService(Workspace workspace)
         return collection;
     }
 
+    public Collection? FindInbox() => State.Collections.FirstOrDefault(c => c.IsInbox);
+
+    public (Panel Panel, Collection Inbox, bool Created) EnsureInbox(string monitorId, RectD? bounds = null)
+    {
+        if (FindInbox() is { } existing)
+        {
+            var host = State.Panels.Single(p => p.CollectionIds.Contains(existing.Id));
+            host.ActiveCollectionId = existing.Id;
+            return (host, existing, false);
+        }
+
+        var inbox = new Collection { Name = "待整理", IsInbox = true };
+        var panel = new Panel
+        {
+            MonitorId = monitorId,
+            Bounds = bounds ?? new(180, 80, 440, 480),
+            ActiveCollectionId = inbox.Id,
+            CollectionIds = [inbox.Id]
+        };
+        State.Collections.Add(inbox);
+        State.Panels.Add(panel);
+        return (panel, inbox, true);
+    }
+
+    public void AddIgnoredAutoCollect(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return;
+        if (!State.AutoOrganize.IgnoredItemIds.Contains(itemId, StringComparer.Ordinal))
+            State.AutoOrganize.IgnoredItemIds.Add(itemId);
+    }
+
+    public void ClearIgnoredAutoCollect() => State.AutoOrganize.IgnoredItemIds.Clear();
+
     public void RenameCollection(Guid id, string name) => GetCollection(id).Name = ValidName(name);
     public void SetPanelCollapsed(Guid id, bool collapsed, double width, double height)
     {
@@ -160,8 +193,18 @@ public sealed class WorkspaceService(Workspace workspace)
     public void Validate()
     {
         if (State.FormatVersion != 1) throw new InvalidDataException("不支持的配置格式。");
+        State.AutoOrganize ??= new();
+        State.AutoOrganize.IgnoredItemIds ??= [];
+        State.AutoOrganize.Habits ??= [];
         if (State.Panels.Select(x => x.Id).Distinct().Count() != State.Panels.Count || State.Collections.Select(x => x.Id).Distinct().Count() != State.Collections.Count)
             throw new InvalidDataException("配置存在重复标识。");
+        if (State.Collections.Count(c => c.IsInbox) > 1) throw new InvalidDataException("只能存在一个待整理分类。");
+        if (State.AutoOrganize.IntervalHours is < 0 or > 8760
+            || State.AutoOrganize.CountThreshold is < 0 or > 10000
+            || State.AutoOrganize.RecentFileGraceMinutes is < 0 or > 43200)
+            throw new InvalidDataException("自动整理时间或数量阈值无效。");
+        if (State.AutoOrganize.Habits.Any(h => h is null || !double.IsFinite(h.Weight)))
+            throw new InvalidDataException("归类习惯权重无效。");
         var assignedCollections = State.Panels.SelectMany(p => p.CollectionIds).ToArray();
         if (assignedCollections.Length != State.Collections.Count || assignedCollections.Distinct().Count() != assignedCollections.Length || assignedCollections.Any(id => !State.Collections.Any(c => c.Id == id)))
             throw new InvalidDataException("分类归属不完整。");

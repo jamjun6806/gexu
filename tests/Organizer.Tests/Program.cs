@@ -56,6 +56,7 @@ internal static class Program
             RunCoreTests(); RunPersistenceTests(); MenuChecks.Run(Check); RunMaterialTests(); RunShellDropTests(); RunSnapTests(); IconChecks.Run(Check);
             CatalogRetryChecks.Run(Check);
             ItemMenuChecks.Run(Check);
+            AutoOrganizeChecks.Run(Check);
             Console.WriteLine($"PASS: {_passed} checks"); return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }

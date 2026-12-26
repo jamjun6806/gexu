@@ -12,8 +12,11 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     private readonly SemaphoreSlim _refresh = new(1, 1);
     private readonly DispatcherTimer _save;
     private readonly DispatcherTimer _catalogRetry;
-    private bool _checkingRecycle, _recycleRefreshPending;
-    private int _catalogFailures;
+    private readonly DispatcherTimer _autoSweepTimer;
+    private readonly Stack<AutoOrganizeUndoEntry> _undoStack = new();
+    private const int MaxUndoEntries = 10;
+    private bool _checkingRecycle, _recycleRefreshPending, _autoSweepRunning, _refreshingSuggestions;
+    private int _catalogFailures, _eligibleSweepCount;
     private readonly Dictionary<string, ItemViewModel> _items = new(StringComparer.Ordinal);
     private bool _disposed;
     private int _layoutInteractions;
@@ -45,6 +48,302 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         _save.Tick += (_, _) => { _save.Stop(); Save(); };
         _catalogRetry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(350) };
         _catalogRetry.Tick += (_, _) => { _catalogRetry.Stop(); _ = RefreshAsync(); };
+        _autoSweepTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(5) };
+        _autoSweepTimer.Tick += (_, _) => TryAutoSweep();
+        _autoSweepTimer.Start();
+    }
+    public AutoOrganizeSettings AutoOrganize => Service.State.AutoOrganize;
+    public bool CanUndoAutoOrganize => _undoStack.Count > 0;
+    public string UndoHint => _undoStack.Count > 0 ? "撤销：" + _undoStack.Peek().Description : "暂无可撤销操作";
+    public int EligibleManualSweepCount => _eligibleSweepCount;
+    public IReadOnlyList<(Guid CollectionId, string DisplayName, string CollectionName)> TargetCollections
+    {
+        get
+        {
+            var targets = Service.State.Collections.Where(c => !c.IsInbox).ToList();
+            var nameCounts = targets.GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            var seenNames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<(Guid, string, string)>(targets.Count);
+            foreach (var panel in Service.State.Panels)
+            {
+                foreach (var id in panel.CollectionIds)
+                {
+                    var col = targets.FirstOrDefault(c => c.Id == id);
+                    if (col is null) continue;
+                    string display;
+                    if (nameCounts.GetValueOrDefault(col.Name) > 1)
+                    {
+                        var ordinal = seenNames.GetValueOrDefault(col.Name) + 1;
+                        seenNames[col.Name] = ordinal;
+                        display = $"{col.Name}（{ordinal}）";
+                    }
+                    else display = col.Name;
+                    list.Add((col.Id, display, col.Name));
+                }
+            }
+            return list;
+        }
+    }
+    private static DateTimeOffset? GetFileLastActivityUtc(string location)
+    {
+        try
+        {
+            if (File.Exists(location))
+            {
+                var created = File.GetCreationTimeUtc(location);
+                var modified = File.GetLastWriteTimeUtc(location);
+                return new DateTimeOffset(created > modified ? created : modified, TimeSpan.Zero);
+            }
+            if (Directory.Exists(location))
+            {
+                var created = Directory.GetCreationTimeUtc(location);
+                var modified = Directory.GetLastWriteTimeUtc(location);
+                return new DateTimeOffset(created > modified ? created : modified, TimeSpan.Zero);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        return null;
+    }
+    private void PushUndo(AutoOrganizeUndoEntry entry)
+    {
+        if (_undoStack.Count >= MaxUndoEntries)
+        {
+            var kept = _undoStack.Take(MaxUndoEntries - 1).Reverse().ToArray();
+            _undoStack.Clear();
+            foreach (var old in kept) _undoStack.Push(old);
+        }
+        _undoStack.Push(entry);
+    }
+    private async void TryAutoSweep()
+    {
+        if (_disposed || _autoSweepRunning || !_catalogLoaded || IsLayoutInteracting || IsSelectionInteraction) return;
+        var settings = Service.State.AutoOrganize;
+        if (!settings.Enabled || Service.FindInbox() is null) return;
+        var now = DateTimeOffset.UtcNow;
+        var owned = Service.State.Collections.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
+        var ignored = settings.IgnoredItemIds.ToHashSet(StringComparer.Ordinal);
+        var snapshot = _items.Values
+            .Where(i => !i.Missing && i.Item.Kind != ItemKind.System && !owned.Contains(i.Id) && !ignored.Contains(i.Id))
+            .Select(i => i.Item)
+            .ToArray();
+        if (snapshot.Length == 0) return;
+
+        var intervalDue = settings.IntervalHours > 0
+            && (settings.LastSweepUtc is null || now - settings.LastSweepUtc.Value >= TimeSpan.FromHours(settings.IntervalHours));
+        var thresholdPossible = settings.CountThreshold > 0 && snapshot.Length >= settings.CountThreshold;
+        if (!intervalDue && !thresholdPossible) return;
+
+        _autoSweepRunning = true;
+        try
+        {
+            var grace = settings.RecentFileGraceMinutes;
+            Dictionary<string, DateTimeOffset?>? timestamps = null;
+            if (grace > 0)
+            {
+                timestamps = await Task.Run(() =>
+                {
+                    var map = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+                    foreach (var item in snapshot) map[item.Id] = GetFileLastActivityUtc(item.Location);
+                    return map;
+                });
+            }
+            if (_disposed || IsLayoutInteracting || IsSelectionInteraction) return;
+            var inbox = Service.FindInbox();
+            if (inbox is null || !Service.State.AutoOrganize.Enabled) return;
+            var checkTime = DateTimeOffset.UtcNow;
+            var liveById = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
+            var candidates = AutoOrganizeEngine.SelectSweepCandidates(
+                Service.State,
+                snapshot.Where(s => liveById.ContainsKey(s.Id)).Select(s => liveById[s.Id]),
+                path =>
+                {
+                    if (timestamps is null) return checkTime;
+                    var match = snapshot.FirstOrDefault(s => string.Equals(s.Location, path, StringComparison.Ordinal));
+                    return match is not null && timestamps.TryGetValue(match.Id, out var ts) ? ts : null;
+                },
+                checkTime,
+                manual: false);
+            if (!AutoOrganizeEngine.ShouldAutoSweep(Service.State, candidates.Count, checkTime)) return;
+            CommitSweep(inbox, candidates, checkTime, manual: false);
+        }
+        finally { _autoSweepRunning = false; }
+    }
+    public PanelViewModel EnsureInboxPanel(string? monitorId = null, PointD? position = null)
+    {
+        var display = Displays.FirstOrDefault(d => d.Id == monitorId) ?? Displays.First();
+        var existing = Service.FindInbox();
+        RectD? bounds = null;
+        if (existing is null)
+        {
+            var x = position?.X ?? Math.Max(24, display.Logical.WorkArea.Width - 468);
+            var y = position?.Y ?? 48;
+            bounds = WorkspaceService.Clamp(new(x, y, 440, 480), display.Logical.WorkArea.Width, display.Logical.WorkArea.Height);
+        }
+        var (panelModel, _, _) = Service.EnsureInbox(display.Id, bounds);
+        RebuildPanels();
+        var panelVm = Panels.Single(p => p.Id == panelModel.Id);
+        if (panelVm.IsCollapsed)
+            panelVm.ToggleCollapsed(display.Logical.WorkArea.Width, display.Logical.WorkArea.Height);
+        Changed();
+        return panelVm;
+    }
+    private int CommitSweep(Collection inbox, IReadOnlyList<DesktopItem> candidates, DateTimeOffset now, bool manual)
+    {
+        if (candidates.Count == 0)
+        {
+            if (manual) Status = "桌面已经很整洁，没有可收拢的散落文件";
+            RefreshInboxSuggestions();
+            return 0;
+        }
+        PushUndo(new(
+            manual ? $"收拢 {candidates.Count} 个散落文件" : $"定时收拢 {candidates.Count} 个散落文件",
+            candidates.Select(c => new AutoOrganizeUndoItem(c.Id, null, inbox.Id)).ToArray()));
+        Service.State.AutoOrganize.LastSweepUtc = now;
+        Assign(candidates.Select(c => c.Id), inbox.Id, recordHabit: false);
+        Status = $"已收拢 {candidates.Count} 个散落文件到「{inbox.Name}」";
+        return candidates.Count;
+    }
+    public int SweepDesktopToInbox(bool manual, DateTimeOffset? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTimeOffset.UtcNow;
+        var inbox = Service.FindInbox();
+        if (inbox is null)
+        {
+            if (!manual) return 0;
+            EnsureInboxPanel();
+            inbox = Service.FindInbox()!;
+        }
+        var candidates = AutoOrganizeEngine.SelectSweepCandidates(
+            Service.State, _items.Values.Where(i => !i.Missing).Select(i => i.Item), GetFileLastActivityUtc, now, manual);
+        if (!manual && !AutoOrganizeEngine.ShouldAutoSweep(Service.State, candidates.Count, now)) return 0;
+        return CommitSweep(inbox, candidates, now, manual);
+    }
+    public bool MoveInboxItemToCollection(ItemViewModel item, Guid targetCollectionId)
+    {
+        if (item.Missing) return false;
+        var target = Service.State.Collections.FirstOrDefault(c => c.Id == targetCollectionId);
+        if (target is null || target.IsInbox) return false;
+        var previousOwner = Service.OwnerOf(item.Id);
+        if (previousOwner == targetCollectionId) return false;
+        var rejected = item.SuggestedCollectionId;
+        item.IsSelected = false;
+        PushUndo(new($"归入「{target.Name}」", [new AutoOrganizeUndoItem(item.Id, previousOwner, targetCollectionId)]));
+        AutoOrganizeEngine.RecordFeedback(Service.State, item.Item, targetCollectionId, rejected);
+        Assign([item.Id], targetCollectionId, recordHabit: false);
+        Status = $"已将「{item.Name}」转入「{target.Name}」并记住习惯";
+        return true;
+    }
+    public int AcceptAllInboxSuggestions()
+    {
+        var inbox = Service.FindInbox();
+        if (inbox is null) return 0;
+        RefreshInboxSuggestions();
+        var pairs = new List<(ItemViewModel Item, Guid TargetId)>();
+        foreach (var id in inbox.ItemIds.ToArray())
+        {
+            if (FindItem(id) is not { Missing: false, HasSuggestion: true } item) continue;
+            var targetId = item.SuggestedCollectionId!.Value;
+            if (Service.State.Collections.Any(c => c.Id == targetId && !c.IsInbox))
+                pairs.Add((item, targetId));
+        }
+        if (pairs.Count == 0) return 0;
+        PushUndo(new($"一键归位 {pairs.Count} 个项目", pairs.Select(p => new AutoOrganizeUndoItem(p.Item.Id, inbox.Id, p.TargetId)).ToArray()));
+        foreach (var (item, targetId) in pairs)
+        {
+            item.IsSelected = false;
+            AutoOrganizeEngine.RecordFeedback(Service.State, item.Item, targetId);
+            Service.Assign([item.Id], targetId);
+        }
+        SyncPanels(notifyGeometry: false);
+        Changed();
+        Status = $"已按建议一键归位 {pairs.Count} 个项目";
+        return pairs.Count;
+    }
+    public void RestoreFromInboxToDesktop(ItemViewModel item, bool ignoreFutureAutoCollect)
+    {
+        if (item.Missing) return;
+        var previousOwner = Service.OwnerOf(item.Id);
+        IReadOnlyList<string>? addedIgnored = null;
+        if (ignoreFutureAutoCollect)
+        {
+            if (!Service.State.AutoOrganize.IgnoredItemIds.Contains(item.Id, StringComparer.Ordinal))
+            {
+                Service.AddIgnoredAutoCollect(item.Id);
+                addedIgnored = [item.Id];
+            }
+        }
+        item.IsSelected = false;
+        PushUndo(new(
+            ignoreFutureAutoCollect ? $"放回桌面并永不收拢「{item.Name}」" : $"放回桌面「{item.Name}」",
+            [new AutoOrganizeUndoItem(item.Id, previousOwner, null)],
+            addedIgnored));
+        Assign([item.Id], null, recordHabit: false);
+        Status = ignoreFutureAutoCollect
+            ? $"已放回桌面并设为永不自动收拢：{item.Name}"
+            : $"已将「{item.Name}」放回桌面";
+    }
+    public bool UndoLastAutoOrganize()
+    {
+        if (_undoStack.Count == 0) return false;
+        var entry = _undoStack.Pop();
+        if (entry.AddedIgnoredIds is not null)
+        {
+            foreach (var ignoredId in entry.AddedIgnoredIds)
+                Service.State.AutoOrganize.IgnoredItemIds.RemoveAll(id => string.Equals(id, ignoredId, StringComparison.Ordinal));
+        }
+        var validCollections = Service.State.Collections.Select(c => c.Id).ToHashSet();
+        var restored = 0;
+        var skipped = 0;
+        foreach (var record in entry.Items)
+        {
+            if (!_items.TryGetValue(record.ItemId, out var item) || item.Missing) { skipped++; continue; }
+            if (Service.OwnerOf(record.ItemId) != record.ExpectedCurrentCollectionId) { skipped++; continue; }
+            if (record.PreviousCollectionId is { } prev && !validCollections.Contains(prev)) { skipped++; continue; }
+            item.IsSelected = false;
+            Service.Assign([record.ItemId], record.PreviousCollectionId);
+            restored++;
+        }
+        SyncPanels(notifyGeometry: false);
+        Changed();
+        Status = skipped > 0
+            ? $"已撤销：{entry.Description}（恢复 {restored} 项，跳过 {skipped} 项已变动或失效）"
+            : "已撤销：" + entry.Description;
+        return restored > 0;
+    }
+    public void UpdateAutoOrganizeSchedule(bool? enabled = null, int? intervalHours = null, int? countThreshold = null, bool clearIgnored = false)
+    {
+        var settings = Service.State.AutoOrganize;
+        if (enabled is { } en) settings.Enabled = en;
+        if (intervalHours is { } hours) settings.IntervalHours = Math.Clamp(hours, 0, 8760);
+        if (countThreshold is { } count) settings.CountThreshold = Math.Clamp(count, 0, 10000);
+        if (clearIgnored) Service.ClearIgnoredAutoCollect();
+        RefreshInboxSuggestions();
+        Changed();
+    }
+    public void RefreshInboxSuggestions()
+    {
+        if (_refreshingSuggestions) return;
+        _refreshingSuggestions = true;
+        try
+        {
+            var owned = Service.State.Collections.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
+            var ignored = Service.State.AutoOrganize.IgnoredItemIds.ToHashSet(StringComparer.Ordinal);
+            _eligibleSweepCount = _items.Values.Count(i => !i.Missing && i.Item.Kind != ItemKind.System && !owned.Contains(i.Id) && !ignored.Contains(i.Id));
+
+            var inbox = Service.FindInbox();
+            if (inbox is not null)
+            {
+                var catalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
+                var index = AutoOrganizeEngine.BuildIndex(Service.State, catalog);
+                foreach (var id in inbox.ItemIds)
+                {
+                    if (_items.TryGetValue(id, out var item) && !item.Missing)
+                        item.SetSuggestion(AutoOrganizeEngine.Suggest(item.Item, index));
+                }
+            }
+            foreach (var panel in Panels) panel.NotifyInboxState();
+        }
+        finally { _refreshingSuggestions = false; }
     }
     public ItemViewModel? FindItem(string id) => _items.GetValueOrDefault(id);
     public void SetDisplays(IReadOnlyList<PhysicalDisplay> displays) { Displays = displays; Service.ClampToDisplays(displays.Select(x => x.Logical).ToArray()); RebuildPanels(); }
@@ -151,6 +450,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             panel.Notify(nameof(panel.X)); panel.Notify(nameof(panel.Y));
             panel.Notify(nameof(panel.Width)); panel.Notify(nameof(panel.Height));
         }
+        RefreshInboxSuggestions();
         LayoutChanged?.Invoke();
     }
     public void CreatePanel(string name, string? monitorId = null, PointD? position = null)
@@ -178,9 +478,24 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     internal void EndDragFeedback() { PreviewMerge(null); DragFeedbackEnded?.Invoke(); }
     internal void MergePanels(Guid source, Guid target)
     { Service.MergePanels(source, target); RebuildPanels(); Changed(); }
-    public void Assign(IEnumerable<string> ids, Guid? target, string? monitor = null, PointD? position = null, int? index = null)
+    public void Assign(IEnumerable<string> ids, Guid? target, string? monitor = null, PointD? position = null, int? index = null, bool recordHabit = true)
     {
-        var array = ids.ToArray(); Service.Assign(array, target, index);
+        var array = ids.Distinct(StringComparer.Ordinal).ToArray();
+        var targetCollection = target is { } targetId ? Service.State.Collections.FirstOrDefault(c => c.Id == targetId) : null;
+        var inboxId = Service.FindInbox()?.Id;
+        foreach (var id in array)
+        {
+            var previousOwner = Service.OwnerOf(id);
+            if (previousOwner != target && _items.TryGetValue(id, out var movingItem))
+                movingItem.IsSelected = false;
+            if (recordHabit && targetCollection is { IsInbox: false } && previousOwner != targetCollection.Id
+                && _items.TryGetValue(id, out var item) && !item.Missing)
+            {
+                var rejected = previousOwner == inboxId ? item.SuggestedCollectionId : null;
+                AutoOrganizeEngine.RecordFeedback(Service.State, item.Item, targetCollection.Id, rejected);
+            }
+        }
+        Service.Assign(array, target, index);
         if (target is null && monitor is not null && position is not null)
         {
             var count = 0;
@@ -257,5 +572,5 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         catch (Exception e) { Report(e); }
     }
     public void Report(Exception e) { Status = e.Message; ErrorDetail?.Invoke(e); Error?.Invoke(e.Message); }
-    public void Dispose() { _disposed = true; _save.Stop(); _catalogRetry.Stop(); Save(); }
+    public void Dispose() { _disposed = true; _save.Stop(); _catalogRetry.Stop(); _autoSweepTimer.Stop(); Save(); }
 }

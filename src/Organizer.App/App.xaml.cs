@@ -93,7 +93,7 @@ public partial class App : Application
             _session.RecoveryExitRequested += () => Quit(1);
             _session.ExitRequested += Quit;
             if (!smoke) _session.SettingsRequested += ShowQuickMenu;
-            if (!smoke) _tray = new(() => Dispatcher.BeginInvoke(CreatePanel), () => service.State.RunAtStartup, enabled => Dispatcher.BeginInvoke(() => SetStartup(enabled)), () => Dispatcher.BeginInvoke(Quit), () => Dispatcher.BeginInvoke(Quit));
+            if (!smoke) _tray = new(() => Dispatcher.BeginInvoke(CreatePanel), () => service.State.RunAtStartup, enabled => Dispatcher.BeginInvoke(() => SetStartup(enabled)), () => Dispatcher.BeginInvoke(Quit), () => Dispatcher.BeginInvoke(Quit), () => Dispatcher.BeginInvoke(OpenInbox), () => Dispatcher.BeginInvoke(SweepInbox));
             await _session.StartAsync();
             if (!preview && e.Args.Contains("--new-panel")) CreatePanel();
             if (smoke) { await SmokeAsync(e.Args); return; }
@@ -108,11 +108,23 @@ public partial class App : Application
         _workspace.CreateDefaultPanel(display?.Id, point is not null && display is not null
             ? new((point.X - display.WorkingArea.X) / display.Scale, (point.Y - display.WorkingArea.Y) / display.Scale) : null);
     }
+    private void OpenInbox()
+    {
+        if (_workspace is null || _session?.Active != true) return;
+        _workspace.EnsureInboxPanel();
+    }
+    private void SweepInbox()
+    {
+        if (_workspace is null || _session?.Active != true) return;
+        _workspace.SweepDesktopToInbox(manual: true);
+    }
     private void ShowQuickMenu()
     {
         if (_workspace is null) return;
         var menu = new System.Windows.Controls.ContextMenu();
         SurfaceWindow.Add(menu, "新建分区", CreatePanel);
+        SurfaceWindow.Add(menu, "打开待整理区", OpenInbox);
+        SurfaceWindow.Add(menu, "立即收拢散落文件", SweepInbox);
         var startup = new System.Windows.Controls.MenuItem { Header = "开机启动", IsCheckable = true, IsChecked = _workspace.Service.State.RunAtStartup };
         startup.Click += (_, _) => SetStartup(startup.IsChecked); menu.Items.Add(startup);
         SurfaceWindow.Add(menu, "退出桌面整理", Quit); menu.IsOpen = true;

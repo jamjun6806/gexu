@@ -74,8 +74,8 @@ internal static partial class UiSmokeChecks
                 "single header row contains category tabs without a repeated title");
             var countBefore = workspace.Panels.Count;
             var menu = PanelMenu.Build(nativePanel.Panel, workspace, panelControl);
-            Check(menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header.ToString()).SequenceEqual(["新建分区", "增加分类", "重命名当前分类", "解散分区", "解散分类"]),
-                "partition menu offers an explicit rename alongside existing actions");
+            Check(menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header.ToString()).SequenceEqual(["新建分区", "增加分类", "重命名当前分类", "解散分区", "解散分类", "打开待整理区", "收拢散落文件"]),
+                "partition menu offers an explicit rename and inbox actions alongside existing actions");
             var titleBefore = nativePanel.Panel.Active.Name;
             var titleGesture = new TitlePressGesture();
             titleGesture.Press(new(10, 10));
@@ -300,6 +300,7 @@ internal static partial class UiSmokeChecks
         await CheckDragTabHoverAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckSelectionAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckPanelMenuReuseAsync(workspace, nativeScale, checkedCases);
+        await CheckInboxWorkflowAsync(workspace, nativeScale, checkedCases);
         await CheckTallListResizeAsync(workspace, nativeScale, dataDirectory, Check);
         await CheckTabReorderAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckSystemShellDropAsync(workspace, nativeScale, checkedCases);
