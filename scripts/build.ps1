@@ -2,10 +2,9 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
-$localSdk = Join-Path $projectRoot '.tools\dotnet\dotnet.exe'
-$dotnetExe = if (Test-Path -LiteralPath $localSdk) { $localSdk } else { 'dotnet' }
-$env:DOTNET_CLI_HOME = Join-Path $projectRoot '.tools\cli-home'
-$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+. (Join-Path $PSScriptRoot 'tool-cache.ps1')
+$dotnetExe = Get-ProjectDotNet
 & (Join-Path $PSScriptRoot 'build-native.ps1')
-& $dotnetExe build Organizer.slnx --configuration $Configuration --nologo -m:1 -nr:false
+# Do not leave a Roslyn server holding files in the test or native temp tree.
+& $dotnetExe build Organizer.slnx --configuration $Configuration --nologo -m:1 -nr:false -p:UseSharedCompilation=false
 if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }

@@ -12,17 +12,17 @@ public sealed class IconProvider(StaExecutor executor)
     public static bool IsRecycleBin(string location) => location.Equals(RecycleBinLocation, StringComparison.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte[]> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _order = new();
-    private readonly ConcurrentDictionary<string, Lazy<Task<byte[]?>>> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _extractionSlot = new(1);
     public Task<bool?> RecycleBinFullAsync() => executor.RunAsync(() =>
     {
         var info = new RecycleInfo { Size = Marshal.SizeOf<RecycleInfo>() };
         return SHQueryRecycleBin(null, ref info) >= 0 ? (bool?)(info.Items > 0) : null;
     });
-    public Task<byte[]?> RecycleBinIconAsync(bool full)
+    public Task<byte[]?> RecycleBinIconAsync(bool full, CancellationToken cancellationToken = default)
     {
         var key = full ? "stock:recycle-full" : "stock:recycle-empty";
         if (_cache.TryGetValue(key, out var cached)) return Task.FromResult<byte[]?>(cached);
-        return executor.RunAsync(() => ExtractRecycleBinIcon(key, full));
+        return ExtractWhenReadyAsync(key, () => ExtractRecycleBinIcon(key, full), cancellationToken);
     }
     private byte[]? ExtractRecycleBinIcon(string key, bool full)
     {
@@ -44,19 +44,26 @@ public sealed class IconProvider(StaExecutor executor)
     { internal uint Size; internal nint Icon; internal int SystemImageIndex, IconIndex; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] internal string Path; }
     [DllImport("shell32.dll", EntryPoint = "SHQueryRecycleBinW", CharSet = CharSet.Unicode)] private static extern int SHQueryRecycleBin(string? root, ref RecycleInfo info);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHGetStockIconInfo(uint id, uint flags, ref StockIconInfo info);
-    public Task<byte[]?> GetAsync(string location, ItemKind? kind = null)
+    public Task<byte[]?> GetAsync(string location, ItemKind? kind = null, CancellationToken cancellationToken = default)
     {
         var extension = Path.GetExtension(location).ToLowerInvariant();
         var generic = kind == ItemKind.File && extension is not ".exe" and not ".ico" and not ".lnk" and not ".url";
         var key = generic ? "extension:" + extension : location;
         if (_cache.TryGetValue(key, out var cached)) return Task.FromResult<byte[]?>(cached);
-        return AwaitExtractionAsync(key, location, generic, kind);
+        return ExtractWhenReadyAsync(key, () => Extract(key, location, generic, kind), cancellationToken);
     }
-    private async Task<byte[]?> AwaitExtractionAsync(string key, string location, bool generic, ItemKind? kind)
+
+    private async Task<byte[]?> ExtractWhenReadyAsync(string key, Func<byte[]?> extract, CancellationToken cancellationToken)
     {
-        var pending = _pending.GetOrAdd(key, _ => new(() => executor.RunAsync(() => Extract(key, location, generic, kind))));
-        try { return await pending.Value.ConfigureAwait(false); }
-        finally { _pending.TryRemove(new KeyValuePair<string, Lazy<Task<byte[]?>>>(key, pending)); }
+        // Only the active extraction reaches Shell STA. Rows recycled before
+        // their turn cancel the wait instead of leaving a backlog of Shell work.
+        await _extractionSlot.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_cache.TryGetValue(key, out var cached)) return cached;
+            return await executor.RunAsync(() => cancellationToken.IsCancellationRequested ? null : extract()).ConfigureAwait(false);
+        }
+        finally { _extractionSlot.Release(); }
     }
     private byte[]? Extract(string key, string location, bool generic, ItemKind? kind)
     {

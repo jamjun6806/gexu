@@ -3,6 +3,8 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $version = '0.15.2'
 $tools = Join-Path $projectRoot '.tools'
 $compiler = Join-Path $tools "zig-x86_64-windows-$version\zig.exe"
+. (Join-Path $PSScriptRoot 'tool-cache.ps1')
+Restore-CachedTool "zig-x86_64-windows-$version"
 if (Test-Path -LiteralPath $compiler) { & $compiler version; exit 0 }
 New-Item -ItemType Directory -Path $tools -Force | Out-Null
 $metadata = Invoke-RestMethod 'https://ziglang.org/download/index.json'

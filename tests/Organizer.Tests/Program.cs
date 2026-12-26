@@ -23,7 +23,7 @@ internal static class Program
             if (args.Length == 2 && args[0] == "--native-shell-child") return NativeShellProbe.Run(args[1]);
             if (args.Length == 3 && args[0] == "--initialize-private-view") return NativeShellProbe.InitializePrivateView(args[1], args[2]);
             if (args.Contains("--native-test-owner")) { Thread.Sleep(30000); return 0; }
-            if (args.Contains("--menu-readonly")) return MenuChecks.ReadOnlyDesktopProbe();
+            if (args.Contains("--menu-readonly")) return MenuChecks.ReadOnlyDesktopProbe(args.Contains("--timing") ? 7 : 1);
             if (args.Contains("--recycle-menu-readonly"))
             {
                 var result = ShellActions.ProbeRecycleMenuRepair();

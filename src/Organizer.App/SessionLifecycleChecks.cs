@@ -18,8 +18,7 @@ internal static partial class UiSmokeChecks
             Path.Combine(root, "lifecycle-item-" + i + ".txt"), "Lifecycle " + i, ItemKind.File)).ToArray() };
         using var workspace = new WorkspaceViewModel(new(new Workspace()), new MemoryStore(), catalog, new ReplacementDropShell(shared.Shell), shared.Icons);
         workspace.SetDisplays([display]); await workspace.RefreshAsync();
-        await AwaitCondition(() => workspace.Items.All(i => i.Icon is not null));
-        Check(workspace.Items.All(i => i.Icon is not null), "icons are ready before any partition or offscreen row is created");
+        Check(workspace.Items.All(i => i.Icon is null), "catalog refresh leaves icons unloaded before partition views are created");
         workspace.CreatePanel("A"); workspace.CreatePanel("B");
         var target = workspace.Panels[0]; var tab = workspace.Panels[1].Active.Id;
         workspace.Assign(["life:0", "life:1"], target.Active.Id); workspace.Assign(["life:2"], tab);

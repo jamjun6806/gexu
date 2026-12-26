@@ -26,6 +26,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     private readonly NativeSessionDependencies _dependencies;
     private readonly SemaphoreSlim _serial = new(1, 1);
     private readonly Dictionary<Guid, PanelWindow> _windows = [];
+    private readonly TabIconBuffer _tabIcons = new();
     private readonly DispatcherTimer _timer;
     private IDesktopSurfaceHost? _host;
     private IRecoveryWatch? _guard;
@@ -53,6 +54,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     {
         try { File.AppendAllText(Path.Combine(_directory, "session-lifecycle.log"), DateTimeOffset.Now.ToString("o") + " " + phase + Environment.NewLine); }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
     public async Task StartAsync()
     {
@@ -170,7 +172,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         var groups = Groups();
         if (_projectedGroups is null || !_projectedGroups.SetEquals(groups))
         {
-            Trace("projecting " + groups.Count);
+            if (App.TraceInteractions) Trace("projecting " + groups.Count);
             // One drop is one acknowledged transaction. Per-item transactions repeat
             // recovery snapshots, IPC and Explorer painting for every file in a batch.
             for (var attempt = 0; ; attempt++)
@@ -181,7 +183,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
             _projectedGroups = groups;
             if (!Current(generation) || !Active) return;
             UpdatePendingItems();
-            if (_items is NativeShellItems { LastApplyTiming: { } timing })
+            if (App.TraceInteractions && _items is NativeShellItems { LastApplyTiming: { } timing })
                 Trace($"handoff-ms count={groups.Count} queue={timing.QueueMilliseconds:F2} journal={timing.JournalMilliseconds:F2} bridge={timing.BridgeMilliseconds:F2}");
             if (!groups.SetEquals(Groups())) { _dirty = true; return; }
         }
@@ -191,17 +193,24 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         foreach (var window in _windows.Values.ToArray()) window.SetItemsPresented(true);
         await Application.Current.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
         if (!Current(generation)) return;
-        _host!.Commit(); Trace("presented");
+        _host!.Commit();
+        _tabIcons.Refresh(_workspace);
+        if (App.TraceInteractions) Trace("presented");
     }
     private PanelWindow OpenPanel(PanelViewModel panel, PhysicalDisplay display)
     {
         if (!Active || _host is null || _disposed || _stopping) throw new InvalidOperationException("桌面会话已结束。");
-        var window = new PanelWindow(_workspace, panel, display, OpenPanel,
-            Path.Combine(_directory, "resize-trace-" + panel.Id.ToString("N") + ".json")); nint handle = 0;
+        var tracePath = App.TraceInteractions ? Path.Combine(_directory, $"resize-trace-{panel.Id:N}.json") : null;
+        var window = new PanelWindow(_workspace, panel, display, OpenPanel, tracePath);
+        nint handle = 0;
         window.SetItemsPresented(_projectedGroups is not null);
         window.UngroupDropped += (ids, point) => _ = UngroupAsync(ids, point);
         window.ExitRequested += () => ExitRequested?.Invoke();
         window.MoveStarted += () => _host?.PromoteSurface(handle);
+        window.LayoutInteractionChanged += () =>
+        {
+            if (Active && !_workspace.IsLayoutInteracting) _tabIcons.Refresh(_workspace);
+        };
         window.Closed += (_, _) => { _host?.RemoveSurface(handle); _windows.Remove(panel.Id); };
         _windows.Add(panel.Id, window);
         try
@@ -243,6 +252,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     private async Task<bool> StopCoreAsync()
     {
         Active = false; ++_generation; _timer.Stop(); _workspace.LayoutChanged -= LayoutChanged;
+        _tabIcons.Clear();
         _changes?.Dispose(); _changes = null; File.Delete(Path.Combine(_directory, "session-ready.json"));
         foreach (var window in _windows.Values.ToArray()) window.SetItemsPresented(false);
         var restored = true;

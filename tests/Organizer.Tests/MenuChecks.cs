@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using System.Text;
 using Organizer.Core;
 using Organizer.Windows;
@@ -30,18 +31,27 @@ internal static class MenuChecks
     }
 
     // Query only: no popup is shown, no command invoked and no input is sent.
-    internal static int ReadOnlyDesktopProbe()
+    internal static int ReadOnlyDesktopProbe(int samples)
+    {
+        for (var sample = 0; sample < samples; sample++) QueryDesktopMenu(sample);
+        return 0;
+    }
+    private static void QueryDesktopMenu(int sample)
     {
         object? view = null, menuObject = null; nint menu = 0;
         try
         {
+            var watch = Stopwatch.StartNew();
             view = DesktopCatalog.GetDesktopView();
             if (view is not IShellView shellView) throw new IOException("Desktop Shell view unavailable.");
             var iid = typeof(IContextMenu).GUID;
             Marshal.ThrowExceptionForHR(shellView.GetItemObject(0, ref iid, out var pointer));
             try { menuObject = Marshal.GetObjectForIUnknown(pointer); } finally { Marshal.Release(pointer); }
             menu = NativeMethods.CreatePopupMenu();
+            var bindMs = watch.Elapsed.TotalMilliseconds;
+            watch.Restart();
             Marshal.ThrowExceptionForHR(((IContextMenu)menuObject).QueryContextMenu(menu, 0, 1, NativeContextMenu.LastShellCommand, 0));
+            var queryMs = watch.Elapsed.TotalMilliseconds;
             var original = GetMenuItemCount(menu);
             var labels = Enumerable.Range(0, original).Select(index =>
             {
@@ -51,8 +61,8 @@ internal static class MenuChecks
             if (GetMenuItemCount(menu) != original + 3) throw new IOException("System menu entry count changed unexpectedly.");
             var options = DesktopViewOptions.Read() ?? throw new IOException("Cannot read native desktop view settings.");
             if (options.IconSize <= 0 || options.Spacing.X <= 0 || options.Spacing.Y <= 0) throw new IOException("Invalid native desktop view settings.");
-            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { ReadOnly = true, PopupShown = false, SystemItems = original, SystemLabels = labels, WithOrganizerItems = GetMenuItemCount(menu), View = options }));
-            return 0;
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { Sample = sample, BindMs = bindMs, QueryMs = queryMs,
+                ReadOnly = true, PopupShown = false, SystemItems = original, SystemLabels = labels, WithOrganizerItems = GetMenuItemCount(menu), View = options }));
         }
         finally
         {

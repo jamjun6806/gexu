@@ -22,7 +22,7 @@ internal static class Program
             if (restored && File.Exists(args[2])) File.Delete(args[2]);
             return restored ? 0 : 1;
         }
-
+        
         catch (Exception e)
         {
             try { File.AppendAllText(args[2] + ".error", DateTimeOffset.Now + " " + e + Environment.NewLine); }

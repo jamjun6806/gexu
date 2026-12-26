@@ -14,6 +14,8 @@ public sealed class DesktopHost : IDesktopSurfaceHost
     private const int ErrorAccessDenied = 5;
     private static readonly nint HwndBottom = 1;
     private readonly List<(nint Window, nint Owner, nint Style, nint ExStyle)> _surfaces = [];
+    private nint[]? _handles;
+    private nint[] SurfaceHandles => _handles ??= _surfaces.Select(s => s.Window).ToArray();
     private NativeDesktop? _desktop;
     private string? _leasePath;
     private nint _foregroundHook;
@@ -62,6 +64,7 @@ public sealed class DesktopHost : IDesktopSurfaceHost
         var oldStyle = NativeMethods.GetWindowLongPtr(surface, -16);
         var oldExStyle = NativeMethods.GetWindowLongPtr(surface, -20);
         _surfaces.Add((surface, oldOwner, oldStyle, oldExStyle));
+        _handles = null;
         // Keep WPF's own top-level style. Its WindowChrome expects a signed
         // 32-bit window style; forcing WS_POPUP here breaks title/icon updates.
         ConfigureSurfaceStyle(surface);
@@ -114,7 +117,10 @@ public sealed class DesktopHost : IDesktopSurfaceHost
         if (!_surfaces.Any(s => s.Window == surface)) { Attach(surface, bounds); return; }
         if (!NativeMethods.SetWindowPos(surface, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0010 | 0x0004)) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
-    public void RemoveSurface(nint surface) => _surfaces.RemoveAll(s => s.Window == surface);
+    public void RemoveSurface(nint surface)
+    {
+        if (_surfaces.RemoveAll(s => s.Window == surface) != 0) _handles = null;
+    }
 
     public bool IsHealthy() => _desktop is not null && NativeMethods.IsWindow(_desktop.ViewWindow) && NativeMethods.IsWindow(_desktop.IconWindow)
         && _surfaces.All(s => NativeMethods.IsWindow(s.Window)
@@ -134,12 +140,12 @@ public sealed class DesktopHost : IDesktopSurfaceHost
         var foreground = NativeMethods.GetForegroundWindow();
         var root = NativeMethods.GetAncestor(_desktop.ViewWindow, 2);
         var desktopForeground = foreground == root || foreground == _desktop.ViewWindow || foreground == _desktop.IconWindow;
-        DesktopSurfaceOrder.Maintain(root, _surfaces.Select(s => s.Window).ToArray(), desktopForeground);
+        DesktopSurfaceOrder.Maintain(root, SurfaceHandles, desktopForeground);
     }
     public void PromoteSurface(nint surface)
     {
         if (_desktop is null || !NativeMethods.IsWindow(_desktop.ViewWindow)) return;
-        DesktopSurfaceOrder.Promote(NativeMethods.GetAncestor(_desktop.ViewWindow, 2), surface, _surfaces.Select(s => s.Window).ToArray());
+        DesktopSurfaceOrder.Promote(NativeMethods.GetAncestor(_desktop.ViewWindow, 2), surface, SurfaceHandles);
     }
 
     public void Dispose()
@@ -155,7 +161,7 @@ public sealed class DesktopHost : IDesktopSurfaceHost
             NativeMethods.SetWindowLongPtr(surface.Window, -16, surface.Style);
             NativeMethods.SetWindowLongPtr(surface.Window, -20, surface.ExStyle);
         }
-        _surfaces.Clear(); _desktop = null; _lease = null;
+        _surfaces.Clear(); _handles = null; _desktop = null; _lease = null;
         if (restored && _leasePath is not null && File.Exists(_leasePath)) File.Delete(_leasePath);
         _leasePath = null;
         _foregroundCallback = null;

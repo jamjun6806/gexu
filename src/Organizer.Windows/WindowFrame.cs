@@ -11,6 +11,9 @@ public sealed record ClientPreservation(int Result, System.Drawing.Rectangle Cli
 /// <summary>Native frame geometry for this application's windows only.</summary>
 public static class WindowFrame
 {
+    public static nint ApplySizingConstraints(nint window, nint wParam, nint lParam) =>
+        DefWindowProc(window, 0x0046, wParam, lParam);
+
     public static void Refresh(nint window)
     {
         RequireOwned(window);

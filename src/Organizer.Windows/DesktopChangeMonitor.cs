@@ -21,7 +21,10 @@ public sealed class DesktopChangeMonitor : IDisposable
         var icons = DesktopHost.FindDesktop().IconWindow;
         _callback = (_, type, window, _, child, _, _) =>
         { if (window == icons && IsCatalogChange(type) && (child > 0 || type == 0x8004)) SignalChange(); };
-        _hook = NativeMethods.SetWinEventHook(0x8000, 0x800C, 0, _callback, 0, 0, 0);
+        // Only this ListView can generate relevant events. Avoid dispatching
+        // accessibility traffic from every open window and popup to the WPF thread.
+        var thread = NativeMethods.GetWindowThreadProcessId(icons, out var process);
+        if (thread != 0) _hook = NativeMethods.SetWinEventHook(0x8000, 0x800C, 0, _callback, process, thread, 0);
         foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.CommonDesktopDirectory })
         {
             var path = Environment.GetFolderPath(folder);

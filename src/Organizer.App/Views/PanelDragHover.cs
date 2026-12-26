@@ -13,15 +13,15 @@ public partial class PanelControl
     private bool _dragTabDropPending;
     private long? _dragReleasedAt;
 
-    internal void UpdateDragTabHover(IDataObject data, DragDropEffects accepted, Guid? tab)
+    internal void UpdateDragTabHover(IDataObject data, DragDropEffects accepted, Guid? tab) =>
+        UpdateDragTabHover(accepted != DragDropEffects.None && DropFormats.Read(data).IsFileDrag, tab);
+
+    private void UpdateDragTabHover(bool fileDrag, Guid? tab)
     {
-        var fileDrag = accepted != DragDropEffects.None && !data.GetDataPresent(SurfaceWindow.TabFormat)
-            && (data.GetDataPresent(SurfaceWindow.ItemFormat) || data.GetDataPresent(DataFormats.FileDrop)
-                || data.GetDataPresent(ShellDropReader.Format));
         if (!fileDrag || tab is null || !Panel.Model.CollectionIds.Contains(tab.Value) || Panel.Active.Id == tab.Value)
         {
             CancelDragTabCandidate();
-            if (_dragPreviewPanel is null) _dragTabGuard?.Stop();
+            if (_dragPreviewPanel is null && _dragTabGuard is { IsEnabled: true }) _dragTabGuard.Stop();
             return;
         }
         if (_dragTabCandidate == tab) return;
@@ -79,7 +79,12 @@ public partial class PanelControl
         // released button as cancellation (including external OLE sources).
         if (now - _dragReleasedAt >= 250) EndDragTabHover(false);
     }
-    private void CancelDragTabCandidate() { _dragTabDelay?.Stop(); _dragTabCandidate = null; }
+    private void CancelDragTabCandidate()
+    {
+        if (_dragTabCandidate is null) return;
+        _dragTabDelay?.Stop();
+        _dragTabCandidate = null;
+    }
     internal void BeginDragTabDrop() { _dragTabDropPending = true; CancelDragTabCandidate(); }
     internal void EndDragTabHover(bool commit, Guid? target = null)
     {

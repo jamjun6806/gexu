@@ -294,10 +294,13 @@ internal static partial class UiSmokeChecks
                 "system sort positions synchronize scattered items while preserving grouped ownership");
         }
         await CheckSessionLifecycleAsync(workspace, nativeScale, checkedCases, dataDirectory);
+        await CheckTabIconsAsync(workspace, nativeScale, dataDirectory, Check);
         await CheckAvailabilityAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckReplacementDropAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckDragTabHoverAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckSelectionAsync(workspace, nativeScale, checkedCases, dataDirectory);
+        await CheckPanelMenuReuseAsync(workspace, nativeScale, checkedCases);
+        await CheckTallListResizeAsync(workspace, nativeScale, dataDirectory, Check);
         await CheckTabReorderAsync(workspace, nativeScale, checkedCases, dataDirectory);
         await CheckSystemShellDropAsync(workspace, nativeScale, checkedCases);
         workspace.Status = "界面验收通过 · " + checkedCases.Count + " 项";

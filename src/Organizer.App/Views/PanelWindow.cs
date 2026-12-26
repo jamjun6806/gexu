@@ -98,6 +98,12 @@ public sealed partial class PanelWindow : ItemWindow
     private nint WindowMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         _resizeTrace?.ObserveMessage(message, wParam, lParam);
+        if (message == 0x0046 && _nativeSizing && _liveResize is { IsDisposed: false })
+        {
+            // Let Windows constrain the change without waiting for the invisible WPF surface.
+            handled = true;
+            return WindowFrame.ApplySizingConstraints(window, wParam, lParam);
+        }
         if (message == 0x0005 && wParam == 0 && _nativeSizing && _liveResize is { IsDisposed: false } live)
         {
             // While the WPF root is transparent, the live presenter owns its

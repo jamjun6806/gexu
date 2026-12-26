@@ -51,10 +51,11 @@ public sealed class WorkspaceService(Workspace workspace)
     public void Assign(IEnumerable<string> ids, Guid? collectionId, int? insertIndex = null)
     {
         var target = collectionId.HasValue ? GetCollection(collectionId.Value) : null;
-        var items = ids.Distinct(StringComparer.Ordinal).ToArray();
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        var items = ids.Where(selected.Add).ToArray();
         var gap = target is null || insertIndex is null ? (int?)null : Math.Clamp(insertIndex.Value, 0, target.ItemIds.Count);
-        if (gap is { } original) gap = original - target!.ItemIds.Take(original).Count(items.Contains);
-        foreach (var collection in State.Collections) collection.ItemIds.RemoveAll(items.Contains);
+        if (gap is { } original) gap = original - target!.ItemIds.Take(original).Count(selected.Contains);
+        foreach (var collection in State.Collections) collection.ItemIds.RemoveAll(selected.Contains);
         if (target is not null) target.ItemIds.InsertRange(Math.Clamp(gap ?? target.ItemIds.Count, 0, target.ItemIds.Count), items);
     }
 

@@ -135,7 +135,7 @@ struct broker {
             // view before the app reveals newly grouped items. No message pumping.
             if (SUCCEEDED(result)) UpdateWindow(icons);
         }
-
+       
         return SUCCEEDED(result) && !retired ? ok : failed;
     }
 };

@@ -39,21 +39,28 @@ public sealed class ItemInteraction(ItemWindow surface)
         if (item.Missing) return;
         if (!item.IsSelected) Workspace.SelectOnly(item);
         var selection = Workspace.Selected();
-        var locations = new[] { item }.Concat(selection.Where(i => i != item && !i.Missing))
-            .Select(i => i.Location).ToArray();
+        var locations = selection.Where(i => i != item).Prepend(item).Select(i => i.Location).ToArray();
+        bool commandChosen = false;
         Workspace.BeginSelectionInteraction();
         try
         {
-            if (!Workspace.Shell.ShowContextMenu(locations, surface.Handle, (int)screenPoint.X, (int)screenPoint.Y))
+            var owner = surface.Handle;
+            var x = (int)screenPoint.X;
+            var y = (int)screenPoint.Y;
+            if (!Workspace.Shell.ShowContextMenu(locations, owner, x, y, out commandChosen))
             {
                 // IContextMenu requires a shared Shell parent. Avoid showing a
                 // single-item menu while other, unrelated items remain highlighted.
                 Workspace.SelectOnly(item);
                 Workspace.Status = "所选项目来自不同位置，显示当前项目的系统菜单";
-                Workspace.Shell.ShowContextMenu([item.Location], surface.Handle, (int)screenPoint.X, (int)screenPoint.Y);
+                Workspace.Shell.ShowContextMenu([item.Location], owner, x, y, out commandChosen);
             }
         }
-        catch (Exception error) { Workspace.Report(error); }
+        catch (Exception error)
+        {
+            commandChosen = true; // A Shell command may have made changes before reporting an error.
+            Workspace.Report(error);
+        }
         finally
         {
             Workspace.EndSelectionInteraction();
@@ -62,7 +69,7 @@ public sealed class ItemInteraction(ItemWindow surface)
             {
                 if (!surface.IsActive && !Workspace.IsSelectionInteraction) Workspace.ClearSelection(selection);
             });
-            _ = Workspace.RefreshAsync();
+            if (commandChosen) _ = Workspace.RefreshAsync();
         }
     }
     private void Guard(Action action) { try { action(); } catch (Exception error) { Workspace.Report(error); } }

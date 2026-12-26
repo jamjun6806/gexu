@@ -9,6 +9,7 @@ namespace Organizer.App.Views;
 public partial class ItemTile : UserControl
 {
     private Point _start;
+    private ItemViewModel? _iconItem;
     public static readonly DependencyProperty IconSizeProperty = DependencyProperty.Register(nameof(IconSize), typeof(double), typeof(ItemTile), new PropertyMetadata(36.0));
     public static readonly DependencyProperty IsListProperty = DependencyProperty.Register(nameof(IsList), typeof(bool), typeof(ItemTile), new PropertyMetadata(false, LayoutChanged));
     public double IconSize { get => (double)GetValue(IconSizeProperty); set => SetValue(IconSizeProperty, value); }
@@ -16,7 +17,9 @@ public partial class ItemTile : UserControl
     public ItemTile()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => { if (IsLoaded) LoadCurrentIcon(); };
+        DataContextChanged += (_, _) => UpdateIconView();
+        IsVisibleChanged += (_, _) => UpdateIconView();
+        Unloaded += (_, _) => SetIconView(null, null);
     }
     private static void LayoutChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
@@ -36,10 +39,21 @@ public partial class ItemTile : UserControl
     {
         LayoutChanged(this, new());
         if (Surface is { UsesNativeDesktop: true }) Label.Effect = null; // Solid panels need no per-row blurred shadow.
-        LoadCurrentIcon();
+        UpdateIconView();
     }
-    private async void LoadCurrentIcon()
-    { if (Item is { } item && Surface is { } surface) await item.LoadIconAsync(surface.Workspace.Icons); }
+    private void UpdateIconView()
+    {
+        if (IsLoaded && IsVisible && Item is { } item && Surface is { } surface)
+            SetIconView(item, surface);
+        else SetIconView(null, null);
+    }
+    private void SetIconView(ItemViewModel? item, ItemWindow? surface)
+    {
+        if (ReferenceEquals(_iconItem, item)) return;
+        _iconItem?.ReleaseIcon();
+        _iconItem = item;
+        if (item is not null && surface is not null) _ = item.AcquireIconAsync(surface.Workspace.Icons);
+    }
     internal bool IsMarqueeBackground(Point point)
     {
         if (!IsList || Label.ActualWidth <= 0 || point.X < 0 || point.X >= ActualWidth) return false;

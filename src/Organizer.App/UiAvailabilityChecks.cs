@@ -67,11 +67,7 @@ internal static partial class UiSmokeChecks
         try
         {
             window.Show(); await Render();
-            await AwaitCondition(() => workspace.Items.All(i => i.Icon is not null));
-            var firstIcon = workspace.Items.First().Icon;
-            Check(firstIcon is System.Windows.Media.Imaging.BitmapSource { IsFrozen: true }
-                && workspace.Items.All(i => ReferenceEquals(i.Icon, firstIcon)),
-                "180 ordinary files share one decoded frozen type icon rather than 180 bitmaps");
+            await CheckVisibleIconLoadingAsync(workspace, panel, window, all, Check);
             var bodyForMarquee = (FrameworkElement)((PanelControl)window.Content).FindName("ItemBody");
             var marqueeControl = (PanelControl)window.Content;
             var firstTile = Children<ItemTile>(bodyForMarquee).First(t => t.DataContext is ItemViewModel vm && vm.Id == all[0].Id);
@@ -89,6 +85,7 @@ internal static partial class UiSmokeChecks
                 && selectedIndices.SequenceEqual(Enumerable.Range(0, selectedIndices.Length)),
                 "scrolling while a marquee is active selects a continuous range including virtualized rows above the viewport");
             marqueeControl.EndMarquee(true); workspace.ClearSelection(); viewer.ScrollToVerticalOffset(0); await Render();
+            await CheckSingleInsertAsync(workspace, panel, viewer, directory, Check);
             var missing = workspace.FindItem(all[0].Id)!; missing.IsSelected = true;
             var originalMembership = panel.Active.ItemIds.ToArray();
             catalog.Items = all.Skip(150).ToArray();
@@ -159,5 +156,46 @@ internal static partial class UiSmokeChecks
                 "the same returning file identity reappears in its original category without re-adding it");
         }
         finally { window.CloseForSession(); }
+    }
+
+    private static async Task CheckSingleInsertAsync(WorkspaceViewModel workspace, PanelViewModel panel,
+        ScrollViewer viewer, string directory, Action<bool, string> check)
+    {
+        var id = panel.Active.ItemIds[5];
+        var events = 0;
+        var tabEvents = 0;
+        void RowChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args) => events++;
+        void TabChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args) => tabEvents++;
+        var samples = new List<double>();
+        var retained = true;
+        panel.Rows.CollectionChanged += RowChanged;
+        panel.Tabs.CollectionChanged += TabChanged;
+        try
+        {
+            for (var i = 0; i < 6; i++)
+            {
+                workspace.Assign([id], null);
+                await Render();
+                var before = panel.Rows.ToArray();
+                var watch = Stopwatch.StartNew();
+                workspace.Assign([id], panel.Active.Id, index: 5);
+                await Render();
+                samples.Add(watch.Elapsed.TotalMilliseconds);
+                retained &= panel.Rows[5].Items.Single().Id == id && viewer.VerticalOffset == 0
+                    && before.Select((row, index) => ReferenceEquals(row, panel.Rows[index < 5 ? index : index + 1])).All(same => same);
+            }
+        }
+        finally
+        {
+            panel.Rows.CollectionChanged -= RowChanged;
+            panel.Tabs.CollectionChanged -= TabChanged;
+        }
+        File.WriteAllText(Path.Combine(directory, "ui-single-insert.json"), JsonSerializer.Serialize(new
+        {
+            Items = panel.Active.ItemIds.Count, RowEvents = events, TabEvents = tabEvents, InsertThroughIdleMs = samples,
+            Scope = "Private WPF desktop, six removals and reinsertions. No OLE, Explorer or native handoff."
+        }));
+        check(events == 12 && tabEvents == 0 && retained,
+            "six removals and insertions change only those twelve rows and preserve all untouched rows and tabs");
     }
 }

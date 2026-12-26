@@ -109,6 +109,7 @@ internal static partial class UiSmokeChecks
                 "right-button press preserves the selected batch without opening a custom menu");
             var rightUp = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
                 { RoutedEvent = UIElement.PreviewMouseRightButtonUpEvent };
+            var readsBeforeMenu = catalog.Reads;
             tile.RaiseEvent(rightUp);
             Check(rightUp.Handled && shell.MenuCalls.Count == 1 && shell.MenuCalls[0].SequenceEqual([a.Location, b.Location])
                 && !workspace.IsSelectionInteraction,
@@ -119,6 +120,12 @@ internal static partial class UiSmokeChecks
                 && shell.MenuCalls[2].SequenceEqual([a.Location]) && a.IsSelected && !b.IsSelected,
                 "mixed Shell parents fall back to the clicked item and clear misleading extra highlights");
             shell.DifferentParents = false;
+            await Render();
+            Check(catalog.Reads == readsBeforeMenu, "closing a system menu without choosing a command skips the desktop catalog read");
+            shell.CommandChosen = true;
+            window.Actions.ShowSystemMenu(a, new Point(120, 240));
+            Check(catalog.Reads == readsBeforeMenu + 1, "choosing a system menu command still refreshes the desktop catalog");
+            shell.CommandChosen = false;
             Check(workspace.Service.OwnerOf(a.Id) == panel.Active.Id && workspace.Service.OwnerOf(b.Id) == panel.Active.Id,
                 "opening system menus does not change file grouping");
             await Render();
@@ -144,8 +151,16 @@ internal static partial class UiSmokeChecks
     {
         internal readonly List<string[]> MenuCalls = [];
         internal bool DifferentParents;
+        internal bool CommandChosen;
         public bool ShowContextMenu(IReadOnlyList<string> locations, nint owner, int x, int y)
-        { MenuCalls.Add(locations.ToArray()); return !DifferentParents || locations.Count == 1; }
+            => ShowContextMenu(locations, owner, x, y, out _);
+        public bool ShowContextMenu(IReadOnlyList<string> locations, nint owner, int x, int y, out bool commandChosen)
+        {
+            MenuCalls.Add(locations.ToArray());
+            var shown = !DifferentParents || locations.Count == 1;
+            commandChosen = shown && CommandChosen;
+            return shown;
+        }
         public void Open(string location) => inner.Open(location);
         public void Reveal(string location) => inner.Reveal(location);
         public Task<string> CreateDesktopShortcutAsync(string target) => inner.CreateDesktopShortcutAsync(target);

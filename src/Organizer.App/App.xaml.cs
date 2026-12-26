@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -13,6 +14,8 @@ namespace Organizer.App;
 
 public partial class App : Application
 {
+    // Tracing is opt-in. Recovery journals and error reporting are always active.
+    internal static bool TraceInteractions { get; } = Environment.GetEnvironmentVariable("GEXU_TRACE") == "1";
     private Mutex? _mutex;
     private EventWaitHandle? _newPanel;
     private RegisteredWaitHandle? _newPanelWait;
@@ -26,6 +29,7 @@ public partial class App : Application
     private TrayIcon? _tray;
     private string _dataDirectory = "";
     private bool _quitting;
+    private Channel<string>? _dragTrace;
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -138,13 +142,35 @@ public partial class App : Application
     }
     internal void TraceDrag(string detail)
     {
-        try { File.AppendAllText(Path.Combine(_dataDirectory, "drag-feedback.log"), DateTimeOffset.Now.ToString("o") + " " + detail + Environment.NewLine); }
-        catch (IOException) { }
+        if (!TraceInteractions) return;
+        _dragTrace ??= StartDragTrace(Path.Combine(_dataDirectory, "drag-feedback.log"));
+        _dragTrace.Writer.TryWrite(DateTimeOffset.Now.ToString("o") + " " + detail + Environment.NewLine);
+    }
+    private static Channel<string> StartDragTrace(string path)
+    {
+        var channel = Channel.CreateBounded<string>(new BoundedChannelOptions(128)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
+        _ = Task.Run(async () =>
+        {
+            await foreach (var line in channel.Reader.ReadAllAsync())
+            {
+                try { File.AppendAllText(path, line); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        });
+        return channel;
     }
     internal void TraceTitle(string detail)
     {
+        if (!TraceInteractions) return;
         try { File.AppendAllText(Path.Combine(_dataDirectory, "title-interaction.log"), DateTimeOffset.Now.ToString("o") + " " + detail + Environment.NewLine); }
         catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
     private void Log(Exception error) { try { File.AppendAllText(Path.Combine(_dataDirectory, "organizer.log"), DateTimeOffset.Now + " " + error + Environment.NewLine); } catch (IOException) { } }
     public void Quit() => Quit(0);
@@ -152,6 +178,7 @@ public partial class App : Application
     {
         if (_quitting) return; _quitting = true;
         try { if (_session is not null) await _session.DisposeAsync(); } catch (Exception error) { Log(error); }
+        _dragTrace?.Writer.TryComplete();
         _tray?.Dispose(); _workspace?.Dispose(); _store?.Dispose(); _iconSta?.Dispose(); _sta?.Dispose();
         _newPanelWait?.Unregister(null); _newPanel?.Dispose();
         _quitWait?.Unregister(null); _quitRequest?.Dispose();

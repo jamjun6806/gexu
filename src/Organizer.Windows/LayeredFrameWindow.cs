@@ -5,7 +5,31 @@ using System.Windows.Forms;
 
 namespace Organizer.Windows;
 
-public readonly record struct NativeFrameBuffer(nint Address, int Length, int Stride);
+public readonly record struct NativeFrameBuffer(nint Address, int Length, int Stride)
+{
+    // Extend only a verified, uniform gutter in the premultiplied DIB. Never scale glyphs.
+    public unsafe void ExtendColumn(int x, int y, int width, int height)
+    {
+        if (x <= 0 || y < 0 || width < 0 || height < 0 || Stride <= 0 ||
+            x + (long)width > Stride / 4 || y + (long)height > Length / Stride)
+            throw new ArgumentOutOfRangeException(nameof(width));
+        for (var row = y; row < y + height; row++)
+        {
+            var start = (uint*)(Address + row * Stride) + x;
+            new Span<uint>(start, width).Fill(start[-1]);
+        }
+    }
+
+    public unsafe void ExtendRow(int y, int width, int height)
+    {
+        if (y <= 0 || width < 0 || height < 0 || Stride <= 0 ||
+            width > Stride / 4 || y + (long)height > Length / Stride)
+            throw new ArgumentOutOfRangeException(nameof(height));
+        var line = new ReadOnlySpan<byte>((void*)(Address + (y - 1) * Stride), width * 4);
+        for (var row = y; row < y + height; row++)
+            line.CopyTo(new Span<byte>((void*)(Address + row * Stride), line.Length));
+    }
+}
 
 /// <summary>A noninteractive, owned presentation surface. Position and fresh pixels are submitted together.</summary>
 public sealed class LayeredFrameWindow : NativeWindow, IDisposable

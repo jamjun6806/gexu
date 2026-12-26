@@ -8,6 +8,12 @@ namespace Organizer.App.Views;
 
 public partial class PanelControl : UserControl
 {
+    // During native sizing the transparent WPF root retains its entry size.
+    // The live surface clips to the current client bounds instead.
+    internal bool UsesLiveSize { get; set; }
+    protected override System.Windows.Media.Geometry? GetLayoutClip(Size layoutSlotSize) =>
+        UsesLiveSize ? null : base.GetLayoutClip(layoutSlotSize);
+
     private Point _tabStart;
     private readonly TitlePressGesture _titlePress = new();
     private Point _tabGrab;
@@ -311,92 +317,71 @@ public partial class PanelControl : UserControl
     }
     private void OnDragOver(object sender, DragEventArgs e)
     {
-        // The source may be Explorer, so there is no internal DoDragDrop finally to
-        // clean another panel's feedback. Each hover owns exactly one target.
-        Surface.Workspace.EndDragFeedback();
-        e.Effects = FileDropEffect(e.Data, e.AllowedEffects);
-        TraceDrag($"over allowed={e.AllowedEffects} accepted={e.Effects} shell={e.Data.GetDataPresent(Organizer.Windows.ShellDropReader.Format)} files={e.Data.GetDataPresent(DataFormats.FileDrop)} internal={e.Data.GetDataPresent(SurfaceWindow.ItemFormat)}");
-        if (e.Effects == DragDropEffects.None)
-        {
-            UpdateDragTabHover(e.Data, e.Effects, null);
-            Surface.Workspace.Status = "此项目不支持放入分区";
-            e.Handled = true; return;
-        }
-        if (e.Data.GetDataPresent(SurfaceWindow.TabFormat))
-        {
-            var point = e.GetPosition(this); var title = !Panel.Locked && WorkspaceViewModel.IsTitleMergeArea(Panel.Width, new(point.X, point.Y));
-            e.Effects = title ? DragDropEffects.Move : DragDropEffects.None;
-            Surface.Workspace.PreviewMerge(title ? Panel.Id : null); HideInsertion();
-        }
-        else
-        {
-            UpdateDragTabHover(e.Data, e.Effects, FindTab(e.OriginalSource as DependencyObject)?.Id);
-            PreviewFileInsertion(e.Data, e.GetPosition(this));
-        }
-        if (e.Data.GetDataPresent(SurfaceWindow.TabFormat)) UpdateDragTabHover(e.Data, e.Effects, null);
-        WatchDragFeedback();
-        Surface.Workspace.Status = e.Data.GetDataPresent(SurfaceWindow.TabFormat) ? "合并分类标签" : e.Data.GetDataPresent(SurfaceWindow.ItemFormat) ? "加入分类 · 文件位置不变" : "创建桌面快捷方式 · 源文件不动";
+        e.Effects = UpdateDropFeedback(e.Data, e.AllowedEffects, e.GetPosition(this), e.OriginalSource as DependencyObject);
         e.Handled = true;
     }
     private async void OnDrop(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        var accepted = FileDropEffect(e.Data, e.AllowedEffects);
-        TraceDrag($"drop allowed={e.AllowedEffects} accepted={accepted}");
         e.Effects = DragDropEffects.None;
+        var workspace = Surface.Workspace;
         var committed = false;
         var target = FindTab(e.OriginalSource as DependencyObject)?.Id;
+        var point = e.GetPosition(this);
         BeginDragTabDrop();
-        Surface.Workspace.EndDragFeedback();
+        workspace.EndDragFeedback();
         try
         {
+            // Read the current payload on Drop; hover only caches advertised formats.
+            var formats = DropFormats.Read(e.Data);
+            var accepted = FileDropEffect(formats, e.AllowedEffects);
+            TraceDrag($"drop allowed={e.AllowedEffects} accepted={accepted}");
             if (accepted == DragDropEffects.None) return;
-            if (accepted == DragDropEffects.Move && !e.Data.GetDataPresent(SurfaceWindow.TabFormat))
+
+            if (formats.Tab)
             {
-                var targetTab = FindTab(e.OriginalSource as DependencyObject);
-                var grouped = DropSystemShellItems(e.Data, e.GetPosition(this), targetTab?.Id);
+                if (e.Data.GetData(SurfaceWindow.TabFormat) is string value && Guid.TryParse(value, out var id)
+                    && DropCollection(id, point, target is { } tab ? Panel.Model.CollectionIds.IndexOf(tab) : null))
+                    e.Effects = DragDropEffects.Move;
+                return;
+            }
+            if (accepted == DragDropEffects.Move)
+            {
+                var grouped = e.Data.GetData(Organizer.Windows.ShellDropReader.Format) is Stream systemStream
+                    ? DropSystemShellItems(systemStream, point, target) : (Grouped: false, Effect: DragDropEffects.None);
                 committed = grouped.Grouped;
                 e.Effects = grouped.Effect;
-                if (!grouped.Grouped)
-                    Surface.Workspace.Status = "此项目无法作为系统图标加入分区";
-                return; // Do not authorize source-side deletion, even after successful grouping.
+                if (!grouped.Grouped) workspace.Status = "此项目无法作为系统图标加入分区";
+                return;
             }
-            if (e.Data.GetData(SurfaceWindow.TabFormat) is string value && Guid.TryParse(value, out var id))
+            if (formats.Internal && e.Data.GetData(SurfaceWindow.ItemFormat) is string[] ids)
             {
-                var tab = FindTab(e.OriginalSource as DependencyObject);
-                e.Effects = DropCollection(id, e.GetPosition(this), tab is null ? null : Panel.Model.CollectionIds.IndexOf(tab.Id)) ? DragDropEffects.Move : DragDropEffects.None;
-            }
-            else if (e.Data.GetData(SurfaceWindow.ItemFormat) is string[] ids)
-            {
-                var tab = FindTab(e.OriginalSource as DependencyObject);
-                DropItems(ids, e.GetPosition(this), tab?.Id); e.Effects = accepted;
+                DropItems(ids, point, target);
+                e.Effects = accepted;
                 committed = ids.Length > 0;
             }
-            else if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+            else if (formats.Files && e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
-                var tab = FindTab(e.OriginalSource as DependencyObject);
-                // WPF returns the drop result to Explorer when this async event
-                // first yields. Link/Copy never authorizes source deletion; set
-                // it before the identity check or shortcut creation goes async.
+                // WPF returns the result on the first async yield. Link/Copy
+                // can be acknowledged immediately without authorizing removal.
                 e.Effects = accepted;
-                await DropFilesAsync(files, e.GetPosition(this), tab?.Id);
+                await DropFilesAsync(files, point, target);
                 committed = files.Length > 0;
             }
-            else if (e.Data.GetData(Organizer.Windows.ShellDropReader.Format) is Stream stream)
+            else if (formats.Shell && e.Data.GetData(Organizer.Windows.ShellDropReader.Format) is Stream stream)
             {
-                var shellIds = Organizer.Windows.ShellDropReader.ReadIds(stream).Where(id => Surface.Workspace.FindItem(id) is not null).ToArray();
-                TraceDrag($"shell-drop known={shellIds.Length} spotlight={shellIds.Any(id => id.Contains("2CC5CA98-6485-489A-920E-B3E88A6CCCE3", StringComparison.OrdinalIgnoreCase))}");
+                var shellIds = Organizer.Windows.ShellDropReader.ReadIds(stream).Where(id => workspace.FindItem(id) is not null).ToArray();
+                if (App.TraceInteractions) TraceDrag($"shell-drop known={shellIds.Length} spotlight={shellIds.Any(id => id.Contains("2CC5CA98-6485-489A-920E-B3E88A6CCCE3", StringComparison.OrdinalIgnoreCase))}");
                 if (shellIds.Length > 0)
                 {
-                    var tab = FindTab(e.OriginalSource as DependencyObject);
-                    DropItems(shellIds, e.GetPosition(this), tab?.Id); e.Effects = accepted;
+                    DropItems(shellIds, point, target);
+                    e.Effects = accepted;
                     committed = true;
                 }
-                else e.Effects = DragDropEffects.None;
             }
         }
-        catch (Exception error) { Surface.Workspace.Report(error); }
-        finally { EndDragTabHover(committed, target); Surface.Workspace.EndDragFeedback(); TraceDrag($"drop-complete effect={e.Effects}"); }
+        catch (Exception error) { workspace.Report(error); }
+        finally { EndDragTabHover(committed, target); workspace.EndDragFeedback(); TraceDrag($"drop-complete effect={e.Effects}"); }
     }
     private static T? AncestorData<T>(DependencyObject? node) where T : class
     {

@@ -4,13 +4,16 @@ using Organizer.Core;
 
 namespace Organizer.App.ViewModels;
 
-public sealed record IconRow(IReadOnlyList<ItemViewModel> Items);
+public sealed record IconRow(IReadOnlyList<ItemViewModel> Items)
+{
+    public ItemViewModel First => Items[0];
+}
 public sealed class TabViewModel(Collection model, Action select) : ObservableObject
 {
     private bool _isActive;
     public Collection Model { get; } = model;
     public Guid Id => Model.Id;
-    public string Name => Model.Name;
+    public string Name { get; } = model.Name;
     public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
     public RelayCommand Select { get; } = new(select);
 }
@@ -19,8 +22,17 @@ public sealed class PanelViewModel : ObservableObject
 {
     internal const byte SurfaceAlpha = 96;
     private readonly WorkspaceViewModel _owner;
-    private string? _contentSignature;
+    private string? _displayedTitle;
+    private (int Total, int Visible, bool Searching)? _counts;
+    private (bool List, double Width, double Height)? _tileLayout;
     private Guid? _dragPreviewCollection;
+    private sealed class ListSlot : ObservableObject
+    {
+        private ItemViewModel? _first;
+        public ItemViewModel? First { get => _first; set => Set(ref _first, value); }
+    }
+    private ListSlot[]? _slots;
+    public System.Collections.IEnumerable DisplayRows => _slots is null ? Rows : _slots;
     private bool _isMergeTarget;
     private bool _isSearchOpen;
     private string _searchText = "";
@@ -77,23 +89,27 @@ public sealed class PanelViewModel : ObservableObject
     }
     public void Rebuild()
     {
-        var signature = string.Join("|", Active.Id, Model.View,
-            string.Join(";", Model.CollectionIds.Select(id => id + ":" + _owner.Service.GetCollection(id).Name)),
-            string.Join(";", Active.ItemIds.Select(id => id + ":" + _owner.FindItem(id)?.Name + ":" + _owner.FindItem(id)?.Missing)));
-        if (_contentSignature == signature) return;
-        _contentSignature = signature;
-        Tabs.Clear();
-        foreach (var id in Model.CollectionIds)
+        // File changes must not recreate tab buttons or cancel a pending title gesture.
+        if (Tabs.Count != Model.CollectionIds.Count ||
+            Tabs.Where((tab, index) => tab.Id != Model.CollectionIds[index] || tab.Name != tab.Model.Name).Any())
         {
-            var tabId = id;
-            Tabs.Add(new(_owner.Service.GetCollection(id), () => { if (HasSearch) _owner.ClearSelection(); _dragPreviewCollection = null; Model.ActiveCollectionId = tabId; Rebuild(); _owner.Changed(); }) { IsActive = Active.Id == id });
+            Tabs.Clear();
+            foreach (var id in Model.CollectionIds)
+                Tabs.Add(new(_owner.Service.GetCollection(id), () =>
+                {
+                    if (HasSearch) _owner.ClearSelection();
+                    _dragPreviewCollection = null;
+                    Model.ActiveCollectionId = id;
+                    RefreshActiveCollection();
+                    _owner.Changed();
+                }));
         }
-        RebuildRows(); Notify(nameof(Title)); Notify(nameof(IsEmpty)); Notify(nameof(ItemCount)); Notify(nameof(Background)); Notify(nameof(SurfaceBackground));
+        RefreshActiveCollection();
     }
     internal bool PreviewDragCollection(Guid id)
     {
         if (!Model.CollectionIds.Contains(id) || Active.Id == id) return false;
-        _dragPreviewCollection = id; RefreshDragPreview(); return true;
+        _dragPreviewCollection = id; RefreshActiveCollection(); return true;
     }
     internal void FinishDragCollection(bool commit, Guid? target = null)
     {
@@ -101,32 +117,86 @@ public sealed class PanelViewModel : ObservableObject
         var next = target is { } selected && Model.CollectionIds.Contains(selected) ? selected : Active.Id;
         _dragPreviewCollection = null;
         if (commit && Model.CollectionIds.Contains(next)) Model.ActiveCollectionId = next;
-        RefreshDragPreview();
+        RefreshActiveCollection();
         if (commit) _owner.Changed();
     }
-    private void RefreshDragPreview()
+    private void RefreshActiveCollection()
     {
-        _contentSignature = null;
-        foreach (var tab in Tabs) tab.IsActive = tab.Id == Active.Id;
-        RebuildRows(); Notify(nameof(Title)); Notify(nameof(IsEmpty)); Notify(nameof(ItemCount));
+        var active = Active.Id;
+        foreach (var tab in Tabs) tab.IsActive = tab.Id == active;
+        RebuildRows();
+        if (_displayedTitle != Title) { _displayedTitle = Title; Notify(nameof(Title)); }
     }
     public void RebuildRows()
     {
-        var columns = Model.View == ItemView.List ? 1 : Math.Max(1, (int)((Width - 28) / 100));
-        var items = Active.ItemIds.Select(_owner.FindItem).Where(x => x is { Missing: false }).Cast<ItemViewModel>().ToArray();
-        if (HasSearch)
+        var columns = IsList ? 1 : Math.Max(1, (int)((Width - 28) / 100));
+        var query = SearchText.Trim();
+        var ids = Active.ItemIds;
+        var items = new List<ItemViewModel>(ids.Count);
+        var total = 0;
+        foreach (var id in ids)
         {
-            var matches = items.Where(item => item.Name.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
-            foreach (var item in items.Except(matches)) item.IsSelected = false;
-            items = matches;
+            if (_owner.FindItem(id) is not { Missing: false } item) continue;
+            total++;
+            if (query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) items.Add(item);
+            else item.IsSelected = false;
         }
-        var chunks = items.Chunk(columns).ToArray();
-        if (Rows.Count != chunks.Length || Rows.Where((row, index) => !row.Items.SequenceEqual(chunks[index])).Any())
+        UpdateRows(items, columns);
+        UpdateListSlots(items);
+        var counts = (total, items.Count, query.Length > 0);
+        if (_counts != counts)
         {
-            Rows.Clear(); foreach (var chunk in chunks) Rows.Add(new(chunk));
+            _counts = counts;
+            Notify(nameof(IsEmpty)); Notify(nameof(ItemCount)); Notify(nameof(HasSearch)); Notify(nameof(HasNoSearchResults));
         }
-        Notify(nameof(IsEmpty)); Notify(nameof(ItemCount)); Notify(nameof(HasSearch)); Notify(nameof(HasNoSearchResults));
-        Notify(nameof(IsList)); Notify(nameof(TileWidth)); Notify(nameof(TileHeight));
+        var layout = (IsList, TileWidth, TileHeight);
+        if (_tileLayout != layout)
+        {
+            _tileLayout = layout;
+            Notify(nameof(IsList)); Notify(nameof(TileWidth)); Notify(nameof(TileHeight));
+        }
+    }
+    private void UpdateListSlots(List<ItemViewModel> items)
+    {
+        // Only short, tabbed lists need spare rows. Keep the actual model rows
+        // dense for search, hit testing, drag/drop and selection.
+        const int limit = 32;
+        var size = IsList && Tabs.Count > 1 && items.Count <= limit
+            ? Math.Min(limit, Math.Max(_slots?.Length ?? 0, Tabs.Max(tab => tab.Model.ItemIds.Count))) : 0;
+        var changed = size != (_slots?.Length ?? 0);
+        if (changed) _slots = size == 0 ? null : Enumerable.Range(0, size).Select(_ => new ListSlot()).ToArray();
+        if (_slots is not null)
+            for (var i = 0; i < _slots.Length; i++) _slots[i].First = i < items.Count ? items[i] : null;
+        if (changed) Notify(nameof(DisplayRows));
+    }
+
+    private void UpdateRows(List<ItemViewModel> items, int columns)
+    {
+        // Keep both sides of an insertion intact, including virtualized rows off screen.
+        bool Matches(int oldIndex, int newIndex)
+        {
+            var row = Rows[oldIndex].Items;
+            var start = newIndex * columns;
+            if (row.Count != Math.Min(columns, items.Count - start)) return false;
+            for (var i = 0; i < row.Count; i++)
+                if (row[i] != items[start + i]) return false;
+            return true;
+        }
+        var first = 0;
+        var oldEnd = Rows.Count;
+        var newEnd = (items.Count + columns - 1) / columns;
+        while (first < oldEnd && first < newEnd && Matches(first, first)) first++;
+        while (oldEnd > first && newEnd > first && Matches(oldEnd - 1, newEnd - 1)) { oldEnd--; newEnd--; }
+        if (items.Count == 0 && Rows.Count > 0) { Rows.Clear(); return; }
+        for (var i = oldEnd - 1; i >= newEnd; i--) Rows.RemoveAt(i);
+        for (var i = first; i < newEnd; i++)
+        {
+            if (i < oldEnd && Matches(i, i)) continue;
+            var start = i * columns;
+            var row = new IconRow(items.GetRange(start, Math.Min(columns, items.Count - start)));
+            if (i < oldEnd) Rows[i] = row;
+            else Rows.Insert(i, row);
+        }
     }
     public void Move(double dx, double dy, double maxWidth, double maxHeight)
     {

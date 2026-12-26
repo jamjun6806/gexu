@@ -10,11 +10,11 @@ public sealed class ItemViewModel : ObservableObject
     private bool _selected;
     private bool _nativePending;
     private ImageSource? _icon;
-    private Task? _loading;
-    private string? _loadedLocation;
-    private bool? _recycleIconState;
-    private bool? _recycleDesired;
-    private int _recycleVersion;
+    private IconProvider? _iconProvider;
+    private int _iconConsumers;
+    private CancellationTokenSource? _iconRequest;
+    private bool? _recycleFull;
+    private bool? _displayedRecycleFull;
     public ItemViewModel(DesktopItem item, ItemState state, bool missing = false) { _item = item; State = state; Missing = missing; }
     public DesktopItem Item => _item;
     public ItemState State { get; }
@@ -31,54 +31,87 @@ public sealed class ItemViewModel : ObservableObject
     public void Update(DesktopItem item)
     {
         if (!Missing && _item == item) return;
+        var identityChanged = _item.Location != item.Location || _item.Kind != item.Kind;
+        var reload = Missing || identityChanged;
         _item = item; Missing = false;
-        if (_loadedLocation != item.Location) Icon = null;
+        if (identityChanged) _recycleFull = null;
+        if (reload) _ = RequestIconAsync();
         Notify(nameof(Name)); Notify(nameof(Location)); Notify(nameof(Missing)); Notify(nameof(Detail));
     }
     public void MarkMissing()
     {
         if (Missing) return;
-        Missing = true; IsSelected = false; Icon = null; _loadedLocation = null;
+        Missing = true; IsSelected = false; _recycleFull = null;
+        _ = RequestIconAsync();
         Notify(nameof(Name)); Notify(nameof(Missing)); Notify(nameof(Detail));
     }
     public void Move(string monitor, PointD point) { State.MonitorId = monitor; State.Position = point; Notify(nameof(X)); Notify(nameof(Y)); }
-    public Task LoadIconAsync(IconProvider provider)
+    internal Task AcquireIconAsync(IconProvider provider)
     {
-        if (Item.Kind == ItemKind.System && IconProvider.IsRecycleBin(Location)) return Task.CompletedTask;
-        if (Missing || _loadedLocation == Location && Icon is not null) return Task.CompletedTask;
-        return _loading is { IsCompleted: false } ? _loading : _loading = LoadAsync(provider);
+        if (++_iconConsumers != 1) return Task.CompletedTask;
+        _iconProvider = provider;
+        return RequestIconAsync();
     }
-    internal async Task UpdateRecycleIconAsync(IconProvider provider, bool full)
+
+    internal void ReleaseIcon()
     {
-        if (Missing || !IconProvider.IsRecycleBin(Location) || _recycleDesired == full) return;
-        if (_recycleIconState == full && Icon is not null)
-        {
-            if (_recycleDesired.HasValue) { _recycleVersion++; _recycleDesired = null; }
-            return;
-        }
-        _recycleDesired = full; var version = ++_recycleVersion;
+        if (--_iconConsumers != 0) return;
+        _iconProvider = null;
+        CancelIconRequest();
+        _displayedRecycleFull = null;
+        Icon = null;
+    }
+
+    internal Task UpdateRecycleIconAsync(bool full)
+    {
+        if (Missing || !IconProvider.IsRecycleBin(Location)) return Task.CompletedTask;
+        var changed = _recycleFull != full;
+        _recycleFull = full;
+        if (_displayedRecycleFull == full) { CancelIconRequest(); return Task.CompletedTask; }
+        if (!changed && _iconRequest is not null) return Task.CompletedTask;
+        return RequestIconAsync(keepCurrent: true);
+    }
+
+    private void CancelIconRequest()
+    {
+        var request = _iconRequest;
+        _iconRequest = null;
+        request?.Cancel();
+    }
+
+    private Task RequestIconAsync(bool keepCurrent = false)
+    {
+        CancelIconRequest();
+        if (!keepCurrent) { _displayedRecycleFull = null; Icon = null; }
+        if (Missing || _iconProvider is not { } provider) return Task.CompletedTask;
+        var recycle = Item.Kind == ItemKind.System && IconProvider.IsRecycleBin(Location);
+        if (recycle && !_recycleFull.HasValue) return Task.CompletedTask;
+        var request = new CancellationTokenSource();
+        _iconRequest = request;
+        return LoadIconAsync(provider, Location, Item.Kind, recycle ? _recycleFull : null, request);
+    }
+
+    private async Task LoadIconAsync(IconProvider provider, string location, ItemKind kind, bool? recycleFull,
+        CancellationTokenSource request)
+    {
+        var cancellationToken = request.Token;
         try
         {
-            var bytes = await provider.RecycleBinIconAsync(full);
-            if (bytes is null) return;
+            var bytes = recycleFull is { } full
+                ? await provider.RecycleBinIconAsync(full, cancellationToken)
+                : await provider.GetAsync(location, kind, cancellationToken);
+            if (bytes is null || cancellationToken.IsCancellationRequested) return;
             var bitmap = await DecodedIconCache.GetAsync(bytes);
-            if (Missing || version != _recycleVersion || !IconProvider.IsRecycleBin(Location)) return;
-            Icon = bitmap; _recycleIconState = full;
+            if (cancellationToken.IsCancellationRequested) return;
+            _displayedRecycleFull = recycleFull;
+            Icon = bitmap;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or System.Runtime.InteropServices.ExternalException or ObjectDisposedException or ArgumentException or NotSupportedException) { }
-        finally { if (version == _recycleVersion) _recycleDesired = null; }
-    }
-    private async Task LoadAsync(IconProvider provider)
-    {
-        var location = Location;
-        try
+        finally
         {
-            var bytes = await provider.GetAsync(location, Item.Kind);
-            if (bytes is null || Missing || location != Location) return;
-            var bitmap = await DecodedIconCache.GetAsync(bytes);
-            if (Missing || location != Location) return;
-            Icon = bitmap; _loadedLocation = location;
+            if (ReferenceEquals(_iconRequest, request)) _iconRequest = null;
+            request.Dispose();
         }
-        catch (Exception e) when (e is IOException or System.Runtime.InteropServices.ExternalException or ObjectDisposedException or ArgumentException or NotSupportedException) { }
     }
 }

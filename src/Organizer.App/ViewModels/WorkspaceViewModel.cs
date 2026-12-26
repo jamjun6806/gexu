@@ -18,7 +18,6 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     private bool _disposed;
     private int _layoutInteractions;
     private bool _refreshPending, _pendingNativeLayout;
-    private bool _warmingIcons, _warmupPending;
     private bool _catalogLoaded;
     private int _selectionInteractions;
     internal bool IsSelectionInteraction => _selectionInteractions > 0;
@@ -99,7 +98,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             foreach (var key in _items.Keys.Where(id => !present.Contains(id) && Service.OwnerOf(id) is null).ToArray()) _items.Remove(key);
             _catalogLoaded = true;
             _ = RefreshRecycleIconAsync();
-            RebuildPanels(); QueueIconWarmup(); Status = $"{items.Count} 个桌面项目 · {Panels.Count} 个分区"; Changed();
+            RebuildPanels(); Status = $"{items.Count} 个桌面项目 · {Panels.Count} 个分区"; Changed();
         }
         catch (DesktopCatalogChangedException e) when (_catalogLoaded)
         {
@@ -133,45 +132,26 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
                 if (item is null) return;
                 var full = await Icons.RecycleBinFullAsync();
                 if (!_disposed && full is { } value && _items.TryGetValue(item.Id, out var current) && ReferenceEquals(item, current))
-                    await item.UpdateRecycleIconAsync(Icons, value);
+                    await item.UpdateRecycleIconAsync(value);
             } while (_recycleRefreshPending && !_disposed);
         }
         catch (Exception e) when (e is IOException or System.Runtime.InteropServices.ExternalException or ObjectDisposedException) { Diagnostic?.Invoke(e); }
         finally { _checkingRecycle = false; }
     }
-    public void RebuildPanels()
+    public void RebuildPanels() => SyncPanels(notifyGeometry: true);
+    private void SyncPanels(bool notifyGeometry)
     {
         var byId = Panels.ToDictionary(p => p.Id);
         foreach (var removed in Panels.Where(p => !Service.State.Panels.Contains(p.Model)).ToArray()) Panels.Remove(removed);
         foreach (var model in Service.State.Panels)
         {
-            if (byId.TryGetValue(model.Id, out var panel)) { panel.Rebuild(); panel.Notify(nameof(panel.X)); panel.Notify(nameof(panel.Y)); panel.Notify(nameof(panel.Width)); panel.Notify(nameof(panel.Height)); }
-            else Panels.Add(new(model, this));
+            if (!byId.TryGetValue(model.Id, out var panel)) { Panels.Add(new(model, this)); continue; }
+            panel.Rebuild();
+            if (!notifyGeometry) continue;
+            panel.Notify(nameof(panel.X)); panel.Notify(nameof(panel.Y));
+            panel.Notify(nameof(panel.Width)); panel.Notify(nameof(panel.Height));
         }
         LayoutChanged?.Invoke();
-    }
-    private async void QueueIconWarmup()
-    {
-        _warmupPending = true;
-        if (_warmingIcons || _disposed) return;
-        _warmingIcons = true;
-        try
-        {
-            while (_warmupPending && !_disposed)
-            {
-                _warmupPending = false;
-                var grouped = Service.State.Collections.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
-                // One outstanding extraction, grouped items first; never enqueue a whole
-                // desktop of Shell work ahead of an icon requested by the visible viewport.
-                foreach (var item in _items.Values.Where(i => !i.Missing).OrderByDescending(i => grouped.Contains(i.Id)).Take(512).ToArray())
-                {
-                    if (_disposed || _warmupPending) break;
-                    await item.LoadIconAsync(Icons);
-                    await Dispatcher.Yield(DispatcherPriority.Background);
-                }
-            }
-        }
-        finally { _warmingIcons = false; }
     }
     public void CreatePanel(string name, string? monitorId = null, PointD? position = null)
     {
@@ -207,30 +187,35 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             foreach (var id in array) if (_items.TryGetValue(id, out var item)) { item.Move(monitor, new(position.X + count * 16, position.Y + count * 16)); count++; }
             Service.ClampToDisplays(Displays.Select(x => x.Logical).ToArray());
         }
-        RebuildPanels(); QueueIconWarmup(); Changed();
+        // A drop can target a newly created model, but does not resize existing panels.
+        SyncPanels(notifyGeometry: false);
+        Changed();
     }
     public async Task ImportAsync(IEnumerable<string> locations, Guid? target, string monitor, PointD point, int? index = null)
     {
-        var imported = new List<string>(); var createdShortcut = false;
-        foreach (var path in locations)
+        var paths = locations.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var imported = new List<string>(paths.Length); var createdShortcut = false;
+        // Resolve all known paths in one background pass. After the await, check
+        // the current record again in case the catalog changed during the drop.
+        var knownPaths = _items.Values.Select(item => item.Location).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var identities = await Task.Run(() => paths.Where(knownPaths.Contains)
+            .ToDictionary(path => path, path => DesktopCatalog.Identity(path, ItemKind.File), StringComparer.OrdinalIgnoreCase));
+        foreach (var path in paths)
         {
-            var matches = _items.Values.Where(i => i.Location.Equals(path, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (matches.Length > 0)
+            if (_disposed) return;
+            if (identities.TryGetValue(path, out var currentId) && FindItem(currentId) is { Missing: false } existing
+                && existing.Location.Equals(path, StringComparison.OrdinalIgnoreCase))
             {
-                // A replacement can reuse the same path while old, missing
-                // identities still belong to a category. Recheck the current
-                // file identity instead of reviving whichever path appears first.
-                var currentId = await Task.Run(() => DesktopCatalog.Identity(path, ItemKind.File));
-                var existing = matches.FirstOrDefault(i => !i.Missing && i.Id == currentId);
-                if (existing is not null) { imported.Add(existing.Id); continue; }
+                imported.Add(currentId); continue;
             }
             var shortcut = await Shell.CreateDesktopShortcutAsync(path);
             createdShortcut = true;
-            var id = await Task.Run(() => DesktopCatalog.Identity(shortcut, ItemKind.File));
+            var (id, isFolder) = await Task.Run(() => (DesktopCatalog.Identity(shortcut, ItemKind.File), Directory.Exists(shortcut)));
+            if (_disposed) return;
             if (!Service.State.Items.TryGetValue(id, out var state))
                 Service.State.Items[id] = state = new ItemState { Id = id, LastLocation = shortcut, MonitorId = monitor, Position = point };
             else state.LastLocation = shortcut;
-            var kind = Directory.Exists(shortcut) ? ItemKind.Folder : Path.GetExtension(shortcut).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+            var kind = isFolder ? ItemKind.Folder : Path.GetExtension(shortcut).Equals(".lnk", StringComparison.OrdinalIgnoreCase)
                 || Path.GetExtension(shortcut).Equals(".url", StringComparison.OrdinalIgnoreCase) ? ItemKind.Shortcut : ItemKind.File;
             var name = kind == ItemKind.Shortcut ? Path.GetFileNameWithoutExtension(shortcut) : Path.GetFileName(shortcut);
             var current = new DesktopItem(id, shortcut, name, kind);

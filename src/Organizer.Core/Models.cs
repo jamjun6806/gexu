@@ -64,5 +64,12 @@ public interface IShellActions
     Task<OperationResult> ExecuteAsync(FileRequest request, nint owner);
     // Returns false without showing a menu if the selected objects have different Shell parents.
     bool ShowContextMenu(IReadOnlyList<string> locations, nint owner, int x, int y);
+    // Implementations that cannot report cancellation conservatively request a refresh after showing a menu.
+    bool ShowContextMenu(IReadOnlyList<string> locations, nint owner, int x, int y, out bool commandChosen)
+    {
+        var shown = ShowContextMenu(locations, owner, x, y);
+        commandChosen = shown;
+        return shown;
+    }
     DesktopMenuCommand ShowDesktopContextMenu(nint owner, int x, int y, bool startupEnabled);
 }

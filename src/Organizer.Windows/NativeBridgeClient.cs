@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Win32;
 
 namespace Organizer.Windows;
 
@@ -62,10 +61,10 @@ internal sealed class NativeBridgeClient(nint window, int processId)
     }
     internal static NativeBridgeClient Connect(string dataDirectory)
     {
-        var library = Register(dataDirectory); // Called only during a normal user launch; never by preview or tests.
+        var library = PrepareLibrary();
+        DesktopBackgroundMenu.Register(Environment.ProcessPath!, dataDirectory); // Only a normal launch calls Connect.
         if (Find() is { } existing) return existing;
-        // A marshaled background menu can retain the old handler. Bootstrap the exact
-        // Explorer view thread instead, without opening a menu or refreshing the desktop.
+        // Bootstrap the exact Explorer view thread without opening a menu or refreshing the desktop.
         var module = NativeLibrary.Load(library);
         try
         {
@@ -76,44 +75,18 @@ internal sealed class NativeBridgeClient(nint window, int processId)
         }
         finally { NativeLibrary.Free(module); }
     }
-    private static string Register(string dataDirectory)
+    private static string PrepareLibrary()
     {
         var source = Path.Combine(AppContext.BaseDirectory, "Organizer.NativeBridge.dll");
         if (!File.Exists(source)) throw new FileNotFoundException("缺少原生桌面组件，保留原生图标。", source);
-        var hash = SHA256.HashData(File.ReadAllBytes(source)); var version = Convert.ToHexString(hash)[..16];
+        using var stream = File.OpenRead(source);
+        var version = Convert.ToHexString(SHA256.HashData(stream))[..16];
         var folder = Path.Combine(AppContext.BaseDirectory, "native-bridge", version); Directory.CreateDirectory(folder);
         var library = Path.Combine(folder, "Organizer.NativeBridge.dll"); if (!File.Exists(library)) File.Copy(source, library);
-        // Versioned CLSID avoids Explorer reusing a cached factory from an older binary.
-        var guidBytes = hash[..16]; BitConverter.GetBytes(0x47E7B601u).CopyTo(guidBytes, 0); var clsid = new Guid(guidBytes).ToString("B");
-        using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\CLSID\" + clsid + @"\InprocServer32"))
-        { key.SetValue("", library); key.SetValue("ThreadingModel", "Apartment"); }
-        // Explorer caches handler objects by registration name as well as CLSID.
-        // A new binary therefore gets a new handler name; remove only our previous registrations.
-        using (var handlers = Registry.CurrentUser.CreateSubKey(@"Software\Classes\DesktopBackground\shellex\ContextMenuHandlers"))
-        {
-            var name = "Gexu.Native." + version;
-            var changed = false;
-            using (var key = handlers.CreateSubKey(name))
-            {
-                changed = !string.Equals(key.GetValue("") as string, clsid, StringComparison.OrdinalIgnoreCase);
-                key.SetValue("", clsid);
-            }
-            foreach (var previous in handlers.GetSubKeyNames().Where(n => n != name &&
-                (n == "Gexu.Native" || n.StartsWith("Gexu.Native.", StringComparison.Ordinal))))
-            {
-                using var key = handlers.OpenSubKey(previous);
-                if (key?.GetValue("") is not string old || !old.StartsWith("{47e7b601-", StringComparison.OrdinalIgnoreCase)) continue;
-                key.Close(); handlers.DeleteSubKey(previous); changed = true;
-            }
-            if (changed) SHChangeNotify(0x08000000, 0x2000, 0, 0);
-        }
-        using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Gexu\NativeBridge"))
-        { key.SetValue("Application", Environment.ProcessPath!); key.SetValue("DataDirectory", dataDirectory); }
         return library;
     }
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int InitializeDesktop(nint target, out uint stage);
     [StructLayout(LayoutKind.Sequential)] private struct CopyData { internal nuint Tag; internal int Length; internal nint Data; }
-    [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint change, uint flags, nint first, nint second);
     [DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = CharSet.Unicode)] private static extern nint FindWindowEx(nint parent, nint child, string name, string? title);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)] private static extern nint SendMessageTimeout(nint window, uint message, nint sender, ref CopyData data, uint flags, uint timeout, out nuint result);

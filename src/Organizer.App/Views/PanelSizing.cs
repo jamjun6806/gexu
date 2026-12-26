@@ -9,6 +9,7 @@ public sealed partial class PanelWindow
 {
     private bool _nativeSizing;
     private RectD? _nativeResizeOrigin;
+    private (int Side, double ScreenX)? _edgePress;
     private LiveResizePresentation? _liveResize;
     internal LiveResizePresentation? LiveResize => _liveResize;
     private void UpdateResizeFrame()
@@ -19,12 +20,24 @@ public sealed partial class PanelWindow
     }
     internal override bool TryResizePanel(PanelEdge edge)
     {
-        if (Panel.CanResize) WindowPlacement.ResizeFromEdge(Handle, edge);
+        if (Panel.CanResize)
+        {
+            if (edge is PanelEdge.Left or PanelEdge.Right && WindowPlacement.Cursor() is { } cursor)
+                _edgePress = (edge == PanelEdge.Left ? 1 : 2, cursor.X);
+            try { WindowPlacement.ResizeFromEdge(Handle, edge); }
+            finally { _edgePress = null; }
+        }
         return true;
     }
     private bool HandleSizingMessage(int message, nint wParam, nint lParam)
     {
-        if (message == 0x231 && !_moving && Panel.CanResize && !IsLayoutInteracting)
+        if (message == 0x00A1 && !_nativeSizing) // WM_NCLBUTTONDOWN, HTLEFT / HTRIGHT
+        {
+            _edgePress = Panel.CanResize && wParam is 10 or 11
+                ? ((int)wParam - 9, unchecked((short)lParam.ToInt64())) : null;
+        }
+        else if (message is 0x00A2 or 0x0202 or 0x001F) _edgePress = null;
+        else if (message == 0x231 && !_moving && Panel.CanResize && !IsLayoutInteracting)
         {
             var actual = WindowPlacement.Read(Handle);
             _nativeResizeOrigin = new((actual.X - _display.WorkingArea.X) / _display.Scale, (actual.Y - _display.WorkingArea.Y) / _display.Scale,
@@ -38,8 +51,14 @@ public sealed partial class PanelWindow
         else if (message == 0x214 && _nativeSizing) // WM_SIZING: constrain only; Windows positions the HWND once.
         {
             var rect = Marshal.PtrToStructure<MoveRect>(lParam);
-            var bounds = ConstrainNativeResize((int)wParam, new((rect.Left - _display.WorkingArea.X) / _display.Scale,
-                (rect.Top - _display.WorkingArea.Y) / _display.Scale, (rect.Right - rect.Left) / _display.Scale, (rect.Bottom - rect.Top) / _display.Scale));
+            var proposed = new RectD((rect.Left - _display.WorkingArea.X) / _display.Scale,
+                (rect.Top - _display.WorkingArea.Y) / _display.Scale, (rect.Right - rect.Left) / _display.Scale, (rect.Bottom - rect.Top) / _display.Scale);
+            // A queued WM_SIZING can describe an older mouse position. Preserve
+            // the original grip offset and never integrate snapped frame deltas.
+            if (_edgePress is { } press && press.Side == (int)wParam && _nativeResizeOrigin is { } origin &&
+                WindowPlacement.Cursor() is { } cursor)
+                proposed = AtHorizontalPointer(origin, press.Side, press.ScreenX, cursor.X, _display.Scale);
+            var bounds = ConstrainNativeResize((int)wParam, proposed);
             rect.Left = _display.WorkingArea.X + (int)Math.Round(bounds.X * _display.Scale);
             rect.Top = _display.WorkingArea.Y + (int)Math.Round(bounds.Y * _display.Scale);
             rect.Right = rect.Left + (int)Math.Round(bounds.Width * _display.Scale); rect.Bottom = rect.Top + (int)Math.Round(bounds.Height * _display.Scale);
@@ -47,6 +66,12 @@ public sealed partial class PanelWindow
         }
         else if (message == 0x232 && _nativeSizing) EndNativeSizing();
         return false;
+    }
+    internal static RectD AtHorizontalPointer(RectD origin, int side, double startX, double cursorX, double scale)
+    {
+        var delta = (cursorX - startX) / scale;
+        return side == 1 ? origin with { X = origin.X + delta, Width = origin.Width - delta }
+            : origin with { Width = origin.Width + delta };
     }
     internal RectD ConstrainNativeResize(int side, RectD proposed)
     {
@@ -73,7 +98,7 @@ public sealed partial class PanelWindow
             catch (Exception error) { _liveResize?.Dispose(); Workspace.Report(error); }
             _resizeTrace?.ObserveLivePresentation(_liveResize?.Statistics);
             _resizeTrace?.Dispose(); _resizeTrace = null;
-            _nativeResizeOrigin = null; _nativeSizing = false; Workspace.EndLayoutInteraction(); SetLayoutInteraction(false);
+            _edgePress = null; _nativeResizeOrigin = null; _nativeSizing = false; Workspace.EndLayoutInteraction(); SetLayoutInteraction(false);
         }
     }
 }

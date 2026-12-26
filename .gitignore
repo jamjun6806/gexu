@@ -6,8 +6,3 @@ installed/
 *.user
 *.db*
 *.log
-.vs/
-.env
-.env.*
-*.pfx
-*.p12
