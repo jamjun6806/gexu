@@ -4,7 +4,7 @@ public enum ItemKind { File, Folder, Shortcut, System }
 public enum ItemView { Icons, List }
 public sealed record PointD(double X, double Y);
 public sealed record RectD(double X, double Y, double Width, double Height);
-public sealed record DisplayInfo(string Id, RectD WorkArea, double Scale);
+public sealed record DisplayInfo(string Id, RectD WorkArea, double Scale, IReadOnlyList<string>? Aliases = null);
 public sealed record DesktopItem(string Id, string Location, string Name, ItemKind Kind, PointD? OriginalPosition = null);
 
 public sealed class Panel
@@ -13,6 +13,10 @@ public sealed class Panel
     public Guid Id { get; set; } = Guid.NewGuid();
     public string MonitorId { get; set; } = "";
     public RectD Bounds { get; set; } = new(180, 80, 420, 440);
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreferredMonitorId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RectD? PreferredBounds { get; set; }
     public List<Guid> CollectionIds { get; set; } = [];
     public Guid ActiveCollectionId { get; set; }
     public string Color { get; set; } = "#1E1E1E";

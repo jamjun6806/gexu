@@ -1,3 +1,21 @@
+# 多显示器与混合 DPI 分区尺寸修复（2026-12-29）
+
+在二号机（`JAM`）真实双屏混合 DPI 环境中复现用户反馈问题：拓展屏 `MONITOR\AOC2401\{...}\0002`（`\\.\DISPLAY2`，主屏，1920×1080 @ 96 DPI）+ 本机屏 `MONITOR\LEN9123\{...}\0001`（`\\.\DISPLAY1`，1920..4800 @ 192 DPI）。旧版在创建 HWND 前按目标屏自身 DPI 换算 `Left`/`Top`，导致 `待整理`（`X=550, Y=0, Width=440, Height=480`）初始落入 96 DPI 主屏，随后 `SetWindowPos` 跨屏移入 192 DPI 本机屏时触发 `WM_DPICHANGED` 二次放大，分层渲染表面膨胀为 `1760×1920` 并垫在 `文件` 下方。
+
+本轮完成以下修复并通过独立 Codex CLI 审查（2 P1 + 5 P2 + 2 P3 发现全部修复）：
+- `Organizer.Core`：新增 `DisplayInfo.Aliases`、`Panel.PreferredMonitorId/PreferredBounds`（`WhenWritingNull`，`FormatVersion` 保持 `1`），实现 `MatchDisplay`、非破坏性 `ClampToDisplays` 首选布局记忆与恢复、复制模式首启暂缓 GDI 永久升级、折叠展开不覆盖首选布局、`Validate` 校验。
+- `Organizer.Windows`：`DisplayService.Read` 读取活动 PnP 硬件 `DeviceID` 并跨屏过滤重复硬件 ID；`WindowPlacement.SetBoundsDpiSafe` 实现跨 DPI 两阶段预缩放定位（预定位成功且清除 `SWP_NOMOVE`）；`DesktopHost` 统一复用。
+- `Organizer.App`：未建窗前按主屏 DPI 换算 `Left`/`Top`；`SyncNativeAndLogicalBounds` 四步校准与 `OnDpiChanged` 同步（仅在屏幕/工作区变化时刷新窗口框，避免缩放回调重入）；纯移动期间锁定 `_moveLogicalOrigin` 宽高快照，取消拖动还原完整快照与绑定，无位移不清空 `Preferred*`；`WM_MOVING` 跨屏统一抓取点缩放基准；`NativePanelSession` 对 `DisplaySettingsChanged` 与本窗 DPI 变更执行 250 ms 防抖原地刷新并在锁内复查交互状态。
+- 回归测试：`tests/Organizer.Tests/Program.cs` 新增 `RunMultiMonitorTests`；`SessionLifecycleChecks.cs` 新增 `CheckMixedDpiDisplaysAsync`；`UiLiveResizeChecks.cs` 水平缩放步长按 DPI 比例归一化；`scripts/test.ps1` 清理白名单补加 `mixed-dpi`。
+
+构建、测试与双机同步结果：
+- Release `scripts/build.ps1` 与 Debug `scripts/test.ps1 -UI` 均通过（0 警告、0 错误；全部 Core / 持久化 / 多屏单元测试、95 项隔离原生测试与全部隔离 UI 测试含 `mixed-dpi` 全绿，未切换用户输入桌面）。
+- 二号机（独立包，`Organizer.dll` SHA-256 `9D839DA641C569A01A69423A86F225E332B3CB6A8A163166E40734C2393AF876`）正常退出并脱离重启就绪：`Organizer` PID `13688`、`Organizer.Recovery` PID `45544`、`explorer` PID `13880` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`，无 `organizer.log` 错误。真实双屏实测：
+  - `待整理`（`0x80a64`）：`win=(3020,0,880x960)`、`client=(0,0,880x960)`、`dwm=(3020,0,880x960)`、`dpi=192`、`PrintWindow` 像素边界精确 `880×960`；UIAutomation 按钮严格位于 `待整理` 右边界内；数据库已平滑升级至 `MONITOR\LEN9123\{4d36e96e-e325-11ce-bfc1-08002be10318}\0001`，逻辑尺寸 `(550,0,440,480)` 不变。
+  - `文件`（`0x770d48`）：`win=(3900,0,900x1704)`、`client=(0,0,900x1704)`、`dwm=(3900,0,900x1704)`、`dpi=192`、`PrintWindow` 像素边界精确 `900×1704`；数据库逻辑尺寸 `(990,0,450,852)` 不变。
+- 初号机（轻量包，同 `Organizer.dll` SHA-256）通过 `pending-update` 同步更新并正常重启就绪：`Organizer` PID `33728`、`Organizer.Recovery` PID `34144`、`explorer` PID `13660` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`，两个分区已平滑升级至 `MONITOR\EDO4503\{4d36e96e-e325-11ce-bfc1-08002be10318}\0002`（尺寸 `(1222,0,338,992)` 与 `(862,0,360,992)` 不变）。
+- 未覆盖范围：尚未在物理鼠标慢速拖拽跨 100% ↔ 200% 边界及实机热插拔 HDMI/DP 线缆时做连续肉眼帧率验收，也未实测三屏或非整数缩放（125%/150%/175%）环境。
+
 # 电脑 2 独立版更新（2026-12-13）
 
 Windows 11 x64 build 26300，电脑 2 从 `desktop-startup-20261128` 更新至 `gexu-20261213-034436`。使用自带 .NET 10.0.13 的版本。主程序 SHA-256 为 `2BCE3CEA7B6EDF3413191DAB82B900B9755D41628E4EEF1746EE345E16AA3D31`。更新前在临时目录验证，安装后复核 477 个文件，均与本次发布清单一致。保留 455 个哈希相同的文件，用启动器更新应用及配套文件。电脑 1 正式安装未变。

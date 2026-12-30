@@ -89,8 +89,9 @@ public sealed partial class PanelWindow
         try
         {
             var bounds = WindowPlacement.Read(Handle);
-            Panel.CommitGeometry(ScreenId, new((bounds.X - _display.WorkingArea.X) / _display.Scale,
-                (bounds.Y - _display.WorkingArea.Y) / _display.Scale, bounds.Width / _display.Scale, bounds.Height / _display.Scale), SurfaceWidth, SurfaceHeight);
+            var scale = WindowPlacement.ScaleForWindow(Handle, _display.Scale);
+            Panel.CommitGeometry(ScreenId, new((bounds.X - _display.WorkingArea.X) / scale,
+                (bounds.Y - _display.WorkingArea.Y) / scale, bounds.Width / scale, bounds.Height / scale), SurfaceWidth, SurfaceHeight);
         }
         finally
         {

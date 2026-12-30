@@ -70,8 +70,10 @@ public sealed partial class PanelWindow
 
     internal void AlignDetachedTitle(PointD pointer, PointD grab)
     {
-        var current = WindowPlacement.Read(Handle);
-        WindowPlacement.Apply(Handle, new((int)Math.Round(pointer.X - grab.X * _display.Scale),
-            (int)Math.Round(pointer.Y - grab.Y * _display.Scale), current.Width, current.Height));
+        var display = Workspace.Displays.FirstOrDefault(d => d.Bounds.Contains((int)pointer.X, (int)pointer.Y)) ?? _display;
+        _display = display;
+        var target = PhysicalBounds;
+        WindowPlacement.Apply(Handle, new((int)Math.Round(pointer.X - grab.X * display.Scale),
+            (int)Math.Round(pointer.Y - grab.Y * display.Scale), target.Width, target.Height));
     }
 }

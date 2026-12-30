@@ -246,6 +246,14 @@ Panel.IsCollapsed 是兼容旧 JSON 的可选元数据字段，旧配置默认�
 
 应用图标替换为全新设计的「流光折页」透明圆角徽标（`Assets/gexu.png` 512×512、`Assets/Gexu.ico` 含 16/24/32/48/64/128/256px 无损 PNG 帧、`Assets/gexu.svg`）。格序自绘的全部右键与下拉菜单（分区菜单、分类标题菜单、定时与目标选择菜单、系统托盘菜单）统一升级为 Windows 11 深色圆角半透明现代样式，配备线条小图标、圆角悬停高亮与危险操作微红提示；托盘菜单启用 `DWMWA_WINDOW_CORNER_PREFERENCE` 原生圆角并优先加载程序目录 `Gexu.ico`。桌面文件本身右键仍直接调用 Windows 原生 Shell 菜单，保证第三方扩展完整可用。
 
+## 多显示器与混合 DPI 几何契约（2026-12-29）
+
+- **稳定显示器标识与别名兼容**：`DisplayService.Read()` 优先读取活动 PnP 硬件 `DeviceID`（如 `MONITOR\LEN9123\...\0001`）作为 `PhysicalDisplay.Id`，并将 GDI 名称（如 `\\.\DISPLAY1`）及次级硬件 ID 放入 `Aliases`；若硬件 ID 为空或同一快照中重复（如虚拟显卡/远程桌面），回退使用唯一的 GDI 名称。`WorkspaceService.MatchDisplay` 兼容旧版 GDI 标识并平滑升级至稳定硬件 ID。
+- **非破坏性首选布局记忆**：`Panel` 可选记录 `PreferredMonitorId` / `PreferredBounds`（`WhenWritingNull`，`FormatVersion` 保持 `1`）。在拓展屏断开或临时进入低逻辑分辨率（如复制模式）时仅收紧当前可见几何，恢复拓展模式或重连后自动还原原屏幕、原尺寸与原位置；用户显式移动、拉伸、拆出或重置布局时以新几何为准并清除旧记忆。
+- **跨 DPI 安全窗口创建与定位**：未创建 HWND 前，`PanelWindow` / `SurfaceWindow` 按主屏 `(0,0)` DPI 换算 `Left`/`Top`，避免因跨屏初始落点错误落入另一 DPI 屏幕。`WindowPlacement.SetBoundsDpiSafe` 在跨 DPI `SetWindowPos` 时先以预缩放尺寸过渡触发 `WM_DPICHANGED`，再提交最终精确物理矩形；`PanelWindow.OnDpiChanged` 同步客户区与分层渲染表面尺寸。
+- **跨屏移动不改变逻辑宽高**：纯移动期间（`_moving && !_nativeSizing`）`WM_MOVING`、`PublishNativeGeometry` 及手势结束提交均固定保留 `Panel.Bounds.Width/Height`，仅更新所属屏幕与位置，杜绝跨 DPI 边界时宽高被二次放大或缩小。
+- **防抖无闪屏显示刷新**：`NativePanelSession` 对 `SystemEvents.DisplaySettingsChanged` 与本窗 DPI 变更执行 250 ms 防抖；启动期间到达的事件记录 `_displayChangePending` 并在就绪后补执行。宿主与看护健康时原地执行 `SetDisplays` + `UpdateProjectionAsync`，不销毁重启原生会话、不重新收放 Explorer 图标。
+
 ## 历史演进归档
 
 已被现行契约替代的早期窗口呈现（2026-10-23/24 非 layered 不透明窗口、v3/v4/v8/v9 历史版本差异）已完整迁至 [architecture-history.md](architecture-history.md)；仍沿用的核心安全契约已提炼回本文件。

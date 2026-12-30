@@ -57,6 +57,7 @@ internal static class Program
             CatalogRetryChecks.Run(Check);
             ItemMenuChecks.Run(Check);
             AutoOrganizeChecks.Run(Check);
+            RunMultiMonitorTests();
             Console.WriteLine($"PASS: {_passed} checks"); return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
@@ -64,6 +65,88 @@ internal static class Program
     private static void Check(bool condition, string name)
     { if (!condition) throw new Exception("FAIL: " + name); _passed++; Console.WriteLine("PASS " + name); }
     private static WorkspaceService NewService() => new(new Workspace());
+    private static void RunMultiMonitorTests()
+    {
+        var extId = @"MONITOR\AOC2401\{4d36e96e-e325-11ce-bfc1-08002be10318}\0002";
+        var mainId = @"MONITOR\LEN9123\{4d36e96e-e325-11ce-bfc1-08002be10318}\0001";
+        var extDisplay = new DisplayInfo(extId, new(0, 0, 1920, 1032), 1.0, [@"\\.\DISPLAY2"]);
+        var mainDisplay = new DisplayInfo(mainId, new(960, 0, 1440, 852), 2.0, [@"\\.\DISPLAY1"]);
+
+        var service = NewService();
+        var inbox = service.CreatePanel("待整理", @"\\.\DISPLAY1", new(550, 0, 440, 480));
+        var files = service.CreatePanel("文件", @"\\.\DISPLAY1", new(990, 0, 450, 852));
+        service.State.Items["item:1"] = new() { Id = "item:1", MonitorId = @"\\.\DISPLAY1", Position = new(20, 40) };
+
+        // Legacy GDI MonitorId upgrades smoothly to hardware ID via Aliases without changing geometry.
+        service.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(inbox.MonitorId == mainId && inbox.Bounds == new RectD(550, 0, 440, 480)
+            && files.MonitorId == mainId && files.Bounds == new RectD(990, 0, 450, 852)
+            && inbox.PreferredBounds is null && files.PreferredBounds is null
+            && service.State.Items["item:1"].MonitorId == mainId,
+            "legacy GDI MonitorId upgrades to stable hardware ID preserving exact panel bounds");
+
+        // Swapping GDI device numbers keeps panels anchored to their real hardware screens.
+        var extSwapped = extDisplay with { Aliases = [@"\\.\DISPLAY1"] };
+        var mainSwapped = mainDisplay with { Aliases = [@"\\.\DISPLAY2"] };
+        service.ClampToDisplays([extSwapped, mainSwapped]);
+        Check(inbox.MonitorId == mainId && inbox.Bounds == new RectD(550, 0, 440, 480)
+            && files.MonitorId == mainId && files.Bounds == new RectD(990, 0, 450, 852),
+            "swapped GDI device numbers keep panels anchored with unchanged sizes");
+
+        // Temporary low-resolution clone mode shrinks active bounds but remembers preferred layout.
+        var cloneLow = new DisplayInfo(extId, new(0, 0, 960, 516), 2.0, [mainId, @"\\.\DISPLAY1"]);
+        service.ClampToDisplays([cloneLow]);
+        Check(files.Bounds.Width == 450 && files.Bounds.Height == 516 && files.Bounds.X == 510
+            && files.PreferredMonitorId == mainId && files.PreferredBounds == new RectD(990, 0, 450, 852),
+            "temporary low-resolution mode clamps active size while preserving preferred monitor and bounds");
+
+        // Returning to extended displays restores the original panel sizes and coordinates.
+        service.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(inbox.MonitorId == mainId && inbox.Bounds == new RectD(550, 0, 440, 480)
+            && files.MonitorId == mainId && files.Bounds == new RectD(990, 0, 450, 852)
+            && files.PreferredMonitorId is null && files.PreferredBounds is null,
+            "returning from clone mode restores exact original panel sizes and clears fallback memory");
+
+        // Disconnecting the external screen moves an external-only panel onto main and restores on reconnect.
+        var onExt = service.CreatePanel("拓展区", extId, new(1200, 300, 500, 600));
+        service.ClampToDisplays([mainDisplay]);
+        Check(onExt.MonitorId == mainId && onExt.PreferredMonitorId == extId && onExt.PreferredBounds == new RectD(1200, 300, 500, 600),
+            "disconnecting external monitor borrows main screen while remembering preferred placement");
+        service.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(onExt.MonitorId == extId && onExt.Bounds == new RectD(1200, 300, 500, 600)
+            && onExt.PreferredMonitorId is null && onExt.PreferredBounds is null,
+            "reconnecting external monitor restores panel to its original screen and size");
+
+        // Explicit user geometry change while borrowed supersedes the remembered fallback.
+        service.ClampToDisplays([mainDisplay]);
+        service.DetachCollection(onExt.ActiveCollectionId, mainId, new(100, 100, 320, 320));
+        service.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(onExt.MonitorId == mainId && onExt.Bounds == new RectD(100, 100, 320, 320),
+            "explicit user geometry edit while borrowed supersedes remembered placement");
+
+        // Validate rejects invalid PreferredBounds.
+        var bad = new WorkspaceService(JsonSerializer.Deserialize<Workspace>(JsonSerializer.Serialize(service.State))!);
+        bad.State.Panels[0].PreferredBounds = new(0, 0, -10, 200);
+        Throws(bad.Validate, "reject non-positive PreferredBounds");
+
+        // First boot in clone mode must defer permanent migration of legacy GDI MonitorId.
+        var cloneFirst = NewService();
+        var clonePanel = cloneFirst.CreatePanel("旧配置", @"\\.\DISPLAY1", new(990, 0, 450, 852));
+        cloneFirst.ClampToDisplays([cloneLow]);
+        Check(clonePanel.PreferredMonitorId == @"\\.\DISPLAY1" && clonePanel.PreferredBounds == new RectD(990, 0, 450, 852),
+            "first launch in clone mode defers permanent legacy GDI ID migration");
+        cloneFirst.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(clonePanel.MonitorId == mainId && clonePanel.Bounds == new RectD(990, 0, 450, 852) && clonePanel.PreferredMonitorId is null,
+            "switching from initial clone mode to extended mode migrates legacy GDI ID to correct screen");
+
+        // Collapse and expand during temporary low-resolution mode must not overwrite PreferredBounds.
+        cloneFirst.ClampToDisplays([cloneLow]);
+        cloneFirst.SetPanelCollapsed(clonePanel.Id, true, cloneLow.WorkArea.Width, cloneLow.WorkArea.Height);
+        cloneFirst.SetPanelCollapsed(clonePanel.Id, false, cloneLow.WorkArea.Width, cloneLow.WorkArea.Height);
+        cloneFirst.ClampToDisplays([extDisplay, mainDisplay]);
+        Check(clonePanel.MonitorId == mainId && clonePanel.Bounds == new RectD(990, 0, 450, 852),
+            "collapse and expand during temporary shrink preserve original preferred bounds");
+    }
     private static void RunSnapTests()
     {
         Check(PanelSnapping.Move(new(7, 9, 300, 250), 1200, 700, []) == new RectD(0, 0, 300, 250), "snap to work-area top and left");

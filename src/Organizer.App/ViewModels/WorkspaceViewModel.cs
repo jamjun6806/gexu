@@ -168,9 +168,15 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         }
         finally { _autoSweepRunning = false; }
     }
+    internal PhysicalDisplay ResolveDisplay(string? monitorId)
+    {
+        if (Displays.Count == 0) throw new InvalidOperationException("没有可用显示器。");
+        var matched = WorkspaceService.MatchDisplay(Displays.Select(d => d.Logical).ToArray(), monitorId);
+        return matched is not null ? Displays.First(d => string.Equals(d.Id, matched.Id, StringComparison.OrdinalIgnoreCase)) : Displays[0];
+    }
     public PanelViewModel EnsureInboxPanel(string? monitorId = null, PointD? position = null)
     {
-        var display = Displays.FirstOrDefault(d => d.Id == monitorId) ?? Displays.First();
+        var display = ResolveDisplay(monitorId);
         var existing = Service.FindInbox();
         RectD? bounds = null;
         if (existing is null)
@@ -473,7 +479,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     }
     public void CreatePanel(string name, string? monitorId = null, PointD? position = null)
     {
-        var display = Displays.FirstOrDefault(d => d.Id == monitorId) ?? Displays.First();
+        var display = ResolveDisplay(monitorId);
         Service.CreatePanel(name, display.Id, WorkspaceService.Clamp(new(position?.X ?? 170 + Panels.Count * 24, position?.Y ?? 80 + Panels.Count * 24, 420, 440), display.Logical.WorkArea.Width, display.Logical.WorkArea.Height));
         RebuildPanels(); Changed();
     }
@@ -487,7 +493,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     internal PanelViewModel? FindMergeTarget(Guid source, PointD screenPoint)
     {
         return Panels.Reverse().FirstOrDefault(panel => panel.Id != source && !panel.Locked && Displays.Any(display =>
-            display.Id == panel.Model.MonitorId && IsTitleMergeArea(panel.Width,
+            display.Id == ResolveDisplay(panel.Model.MonitorId).Id && IsTitleMergeArea(panel.Width,
                 new((screenPoint.X - display.WorkingArea.X) / display.Scale - panel.X,
                     (screenPoint.Y - display.WorkingArea.Y) / display.Scale - panel.Y))));
     }

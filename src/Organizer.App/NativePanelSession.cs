@@ -28,6 +28,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     private readonly Dictionary<Guid, PanelWindow> _windows = [];
     private readonly TabIconBuffer _tabIcons = new();
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _displayTimer;
     private IDesktopSurfaceHost? _host;
     private IRecoveryWatch? _guard;
     private DesktopChangeMonitor? _changes;
@@ -36,7 +37,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     private Task? _stopTask;
     private HashSet<string>? _projectedGroups;
     private int _generation;
-    private bool _disposed, _stopping, _dirty, _projectionQueued;
+    private bool _disposed, _stopping, _dirty, _projectionQueued, _displayChangePending;
     public bool Active { get; private set; }
     internal event Action? RecoveryExitRequested;
     internal event Action? ExitRequested;
@@ -46,6 +47,8 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         _workspace = workspace; _directory = directory; _items = items; _dependencies = dependencies ?? new();
         _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
         _timer.Tick += OnTick;
+        _displayTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+        _displayTimer.Tick += OnDisplayTimerTick;
         if (_dependencies.ObserveChanges) Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
     }
     private bool Current(int generation) => !_disposed && !_stopping && generation == _generation;
@@ -102,6 +105,11 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
             File.WriteAllText(Path.Combine(_directory, "session-ready.json"), System.Text.Json.JsonSerializer.Serialize(new
                 { ProcessId = Environment.ProcessId, ReadyAt = DateTimeOffset.Now, NativeItemsApplied = true, PanelMaterialReady = true, Material = "Translucent", ScenePresented = true }));
             Trace("ready");
+            if (_displayChangePending)
+            {
+                _displayChangePending = false;
+                ScheduleDisplayRefresh();
+            }
         }
         catch (OperationCanceledException) when (_stopping || _disposed) { }
         catch (Exception error) { failure = error; exit = !await StopCoreAsync(); }
@@ -165,7 +173,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         foreach (var removed in _windows.Keys.Where(id => !wanted.Contains(id)).ToArray()) _windows[removed].CloseForSession();
         foreach (var panel in _workspace.Panels.ToArray())
         {
-            var display = _workspace.Displays.First(d => d.Id == panel.Model.MonitorId);
+            var display = _workspace.ResolveDisplay(panel.Model.MonitorId);
             if (_windows.TryGetValue(panel.Id, out var existing)) existing.UpdateBounds(display);
             else { OpenPanel(panel, display); needsFirstFrame = true; }
         }
@@ -213,16 +221,24 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         window.UngroupDropped += (ids, point) => _ = UngroupAsync(ids, point);
         window.ExitRequested += () => ExitRequested?.Invoke();
         window.MoveStarted += () => _host?.PromoteSurface(handle);
+        window.DisplayDpiChanged += ScheduleDisplayRefresh;
         window.LayoutInteractionChanged += () =>
         {
             if (Active && !_workspace.IsLayoutInteracting) _tabIcons.Refresh(_workspace);
         };
-        window.Closed += (_, _) => { _host?.RemoveSurface(handle); _windows.Remove(panel.Id); };
+        window.Closed += (_, _) =>
+        {
+            window.DisplayDpiChanged -= ScheduleDisplayRefresh;
+            _host?.RemoveSurface(handle);
+            _windows.Remove(panel.Id);
+        };
         _windows.Add(panel.Id, window);
         try
         {
             window.Show(); window.UpdateLayout(); handle = window.Handle;
             _host.Attach(handle, window.PhysicalBounds);
+            window.UpdateBounds(display);
+            window.UpdateLayout();
             _host.PromoteSurface(handle); return window;
         }
         catch { window.CloseForSession(); throw; }
@@ -235,7 +251,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     public Task StopAsync()
     {
         if (_stopTask is not null) return _stopTask;
-        _stopping = true; Active = false; ++_generation; _startup.Cancel(); _timer.Stop();
+        _stopping = true; Active = false; ++_generation; _startup.Cancel(); _timer.Stop(); _displayTimer.Stop();
         foreach (var window in _windows.Values.ToArray()) { window.SetItemsPresented(false); window.CancelInteraction(); }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); _stopTask = completion.Task;
         _ = StopSerializedAsync(completion); return completion.Task;
@@ -257,7 +273,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
     }
     private async Task<bool> StopCoreAsync()
     {
-        Active = false; ++_generation; _timer.Stop(); _workspace.LayoutChanged -= LayoutChanged;
+        Active = false; ++_generation; _timer.Stop(); _displayTimer.Stop(); _workspace.LayoutChanged -= LayoutChanged;
         _tabIcons.Clear();
         _changes?.Dispose(); _changes = null; _recycleMonitor?.Dispose(); _recycleMonitor = null; File.Delete(Path.Combine(_directory, "session-ready.json"));
         foreach (var window in _windows.Values.ToArray()) window.SetItemsPresented(false);
@@ -284,14 +300,66 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         }
         return restored;
     }
-    private async void DisplayChanged(object? sender, EventArgs args)
+    private void DisplayChanged(object? sender, EventArgs args)
     {
-        await Application.Current.Dispatcher.InvokeAsync(async () => { if (_disposed || !Active) return; await StopAsync(); if (!_disposed) await StartAsync(); });
+        var app = Application.Current;
+        if (_disposed || app is null) return;
+        _ = app.Dispatcher.BeginInvoke(ScheduleDisplayRefresh);
+    }
+    private void ScheduleDisplayRefresh()
+    {
+        if (_disposed) return;
+        if (_stopping || !Active) { _displayChangePending = true; return; }
+        _displayTimer.Stop();
+        _displayTimer.Start();
+    }
+    private async void OnDisplayTimerTick(object? sender, EventArgs args)
+    {
+        _displayTimer.Stop();
+        await RefreshDisplaysAsync();
+    }
+    internal async Task RefreshDisplaysAsync()
+    {
+        if (_disposed || _stopping) return;
+        if (!Active) { _displayChangePending = true; return; }
+        if (_workspace.IsLayoutInteracting) { _displayChangePending = true; ScheduleDisplayRefresh(); return; }
+        var restart = false; var exit = false; var shouldRefreshCatalog = false; Exception? failure = null;
+        await _serial.WaitAsync();
+        try
+        {
+            if (_disposed || _stopping || !Active) { _displayChangePending = true; return; }
+            if (_workspace.IsLayoutInteracting) { _displayChangePending = true; ScheduleDisplayRefresh(); return; }
+            if (_host?.IsHealthy() == true && _guard?.IsAlive == true)
+            {
+                var displays = _dependencies.Displays();
+                if (displays.Count > 0)
+                {
+                    _displayChangePending = false;
+                    _workspace.SetDisplays(displays);
+                    await UpdateProjectionAsync(_generation);
+                    shouldRefreshCatalog = true;
+                }
+            }
+            else
+            {
+                exit = !await StopCoreAsync();
+                restart = !exit;
+            }
+        }
+        catch (OperationCanceledException) when (_stopping || _disposed) { }
+        catch (NativeDesktopBusyException) { _dirty = true; QueueProjection(); }
+        catch (Exception error) { failure = error; exit = !await StopCoreAsync(); }
+        finally { _serial.Release(); }
+        if (exit) RecoveryExitRequested?.Invoke();
+        else if (restart && !_disposed && !_stopping) await StartAsync();
+        else if (shouldRefreshCatalog && !_disposed && !_stopping && Active) _ = _workspace.RefreshAsync();
+        if (failure is not null) _workspace.Report(failure);
     }
     public void Dispose() => _ = DisposeAsync();
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return; _disposed = true;
+        _displayTimer.Stop();
         if (_dependencies.ObserveChanges) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged;
         await StopAsync(); _startup.Dispose();
     }

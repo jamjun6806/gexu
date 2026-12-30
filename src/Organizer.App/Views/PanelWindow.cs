@@ -16,8 +16,15 @@ public sealed partial class PanelWindow : ItemWindow
     private bool _closing;
     private bool _moving;
     private bool _publishingNativeGeometry;
+    private bool _syncingBounds;
     private bool _moveCancelled;
+    private double _moveInitialScale = 1;
     private RectD? _moveOrigin;
+    private RectD? _moveLogicalOrigin;
+    private string? _moveOriginalMonitorId;
+    private string? _moveOriginalPreferredMonitorId;
+    private RectD? _moveOriginalPreferredBounds;
+    private System.Drawing.Rectangle _moveInitialPhysical;
     private PointD? _cursorOrigin;
     private readonly Func<PanelViewModel, PhysicalDisplay, PanelWindow>? _createPanel;
     private readonly string? _resizeTracePath;
@@ -38,6 +45,7 @@ public sealed partial class PanelWindow : ItemWindow
     internal event Action<string[], PointD>? UngroupDropped;
     internal event Action? MoveStarted;
     internal event Action? ExitRequested;
+    internal event Action? DisplayDpiChanged;
     public PanelWindow(WorkspaceViewModel workspace, PanelViewModel panel, PhysicalDisplay display,
         Func<PanelViewModel, PhysicalDisplay, PanelWindow>? createPanel = null, string? resizeTracePath = null)
     {
@@ -116,26 +124,42 @@ public sealed partial class PanelWindow : ItemWindow
         {
             handled = true; return frameResult;
         }
-        if (message == 0x0047 && IsLayoutInteracting && !_closing)
+        if (message == 0x0047 && IsLayoutInteracting && !_closing && !_syncingBounds)
         { _liveResize?.PositionApplied(); PublishNativeGeometry(); _resizeTrace?.Capture("WindowPositionApplied"); } // WM_WINDOWPOSCHANGED
         if (HandleSizingMessage(message, wParam, lParam)) { handled = true; return 1; }
         if (_moving && ((message == 0x100 && wParam == 0x1B) || message == 0x1F)) _moveCancelled = true;
         if (message != 0x0216 || !_moving || Panel.Locked) return 0; // WM_MOVING, before native positioning.
         var proposed = Marshal.PtrToStructure<MoveRect>(lParam);
         var pointer = WindowPlacement.Cursor();
+        var moveWidth = _moveLogicalOrigin?.Width ?? Panel.Width;
+        var moveHeight = _moveLogicalOrigin?.Height ?? Panel.Height;
+        var previewDisplay = Workspace.Displays.FirstOrDefault(d => d.Bounds.Contains((proposed.Left + proposed.Right) / 2, (proposed.Top + proposed.Bottom) / 2)) ?? _display;
+        var currentHwndScale = WindowPlacement.ScaleForWindow(window, _moveInitialScale);
         if (_moveOrigin is { } origin && _cursorOrigin is { } start && pointer is { } cursor)
         {
-            var intended = PanelSnapping.Drag(origin, start, cursor);
             var width = proposed.Right - proposed.Left; var height = proposed.Bottom - proposed.Top;
-            proposed.Left = (int)Math.Round(intended.X); proposed.Top = (int)Math.Round(intended.Y);
+            var grabScale = Math.Abs(currentHwndScale - _moveInitialScale) < 0.01 && Math.Abs(previewDisplay.Scale - _moveInitialScale) < 0.01
+                ? _moveInitialScale : previewDisplay.Scale;
+            if (Math.Abs(grabScale - _moveInitialScale) < 0.01)
+            {
+                var intended = PanelSnapping.Drag(origin, start, cursor);
+                proposed.Left = (int)Math.Round(intended.X); proposed.Top = (int)Math.Round(intended.Y);
+            }
+            else
+            {
+                var grabOffsetX = (start.X - origin.X) / _moveInitialScale;
+                var grabOffsetY = (start.Y - origin.Y) / _moveInitialScale;
+                proposed.Left = (int)Math.Round(cursor.X - grabOffsetX * grabScale);
+                proposed.Top = (int)Math.Round(cursor.Y - grabOffsetY * grabScale);
+            }
             proposed.Right = proposed.Left + width; proposed.Bottom = proposed.Top + height;
+            previewDisplay = Workspace.Displays.FirstOrDefault(d => d.Bounds.Contains((proposed.Left + proposed.Right) / 2, (proposed.Top + proposed.Bottom) / 2)) ?? previewDisplay;
         }
-        var display = Workspace.Displays.FirstOrDefault(d => d.Bounds.Contains((proposed.Left + proposed.Right) / 2, (proposed.Top + proposed.Bottom) / 2)) ?? _display;
-        var scale = display.Scale;
-        var logical = new RectD((proposed.Left - display.WorkingArea.X) / scale, (proposed.Top - display.WorkingArea.Y) / scale,
-            (proposed.Right - proposed.Left) / scale, (proposed.Bottom - proposed.Top) / scale);
-        var snapped = PreviewMove(logical, display, pointer);
-        var x = display.WorkingArea.X + (int)Math.Round(snapped.X * scale); var y = display.WorkingArea.Y + (int)Math.Round(snapped.Y * scale);
+        var scale = previewDisplay.Scale;
+        var logical = new RectD((proposed.Left - previewDisplay.WorkingArea.X) / scale, (proposed.Top - previewDisplay.WorkingArea.Y) / scale,
+            moveWidth, moveHeight);
+        var snapped = PreviewMove(logical, previewDisplay, pointer);
+        var x = previewDisplay.WorkingArea.X + (int)Math.Round(snapped.X * scale); var y = previewDisplay.WorkingArea.Y + (int)Math.Round(snapped.Y * scale);
         proposed.Right += x - proposed.Left; proposed.Bottom += y - proposed.Top; proposed.Left = x; proposed.Top = y;
         Marshal.StructureToPtr(proposed, lParam, false); handled = true; return 1;
     }
@@ -149,9 +173,12 @@ public sealed partial class PanelWindow : ItemWindow
         try
         {
             _display = display;
+            var preserveSize = _moving && !_nativeSizing;
+            var scale = _nativeSizing ? WindowPlacement.ScaleForWindow(Handle, display.Scale) : display.Scale;
+            var width = preserveSize ? (_moveLogicalOrigin?.Width ?? Panel.Bounds.Width) : actual.Width / scale;
+            var height = preserveSize ? (_moveLogicalOrigin?.Height ?? Panel.Bounds.Height) : (Panel.IsCollapsed ? Panel.Bounds.Height : actual.Height / scale);
             Panel.CommitGeometry(display.Id, new((actual.X - display.WorkingArea.X) / display.Scale,
-                (actual.Y - display.WorkingArea.Y) / display.Scale, actual.Width / display.Scale,
-                Panel.IsCollapsed ? Panel.Bounds.Height : actual.Height / display.Scale), SurfaceWidth, SurfaceHeight);
+                (actual.Y - display.WorkingArea.Y) / display.Scale, width, height), SurfaceWidth, SurfaceHeight, preservePreferred: preserveSize);
         }
         finally { _publishingNativeGeometry = false; }
     }
@@ -166,20 +193,60 @@ public sealed partial class PanelWindow : ItemWindow
     }
     internal void UpdateBounds(PhysicalDisplay display)
     {
+        var previousDisplay = _display;
         _display = display; Title = Panel.Title;
+        if (previousDisplay.Id != display.Id || previousDisplay.Logical.WorkArea != display.Logical.WorkArea)
+            UpdateResizeFrame();
         if (_moving || _nativeSizing) return;
         if (Handle != 0)
         {
-            // Keep WPF's size properties in sync; an HWND-only resize is otherwise
-            // overwritten by the next WPF layout pass. Movement changes neither size.
-            WindowPlacement.Apply(Handle, PhysicalBounds); // Apply move + size before syncing WPF dimensions.
-            if (Width != Panel.Width) Width = Panel.Width;
-            if (Height != Panel.Height) Height = Panel.Height;
+            SyncNativeAndLogicalBounds();
         }
         else
         {
-            Left = display.WorkingArea.X / display.Scale + Panel.X; Top = display.WorkingArea.Y / display.Scale + Panel.Y;
+            // WPF SetupInitialState converts Left/Top via the primary monitor's DPI at (0,0).
+            var initialScale = Workspace.Displays.FirstOrDefault()?.Scale ?? display.Scale;
+            if (initialScale <= 0) initialScale = 1;
+            var target = PhysicalBounds;
+            Left = target.X / initialScale; Top = target.Y / initialScale;
             Width = Panel.Width; Height = Panel.Height;
+        }
+    }
+    private void SyncNativeAndLogicalBounds(bool forceClientSync = false)
+    {
+        if (_syncingBounds || _closing || _moving || _nativeSizing || Handle == 0) return;
+        _syncingBounds = true;
+        try
+        {
+            var target = PhysicalBounds;
+            WindowPlacement.Apply(Handle, target);
+            if (Math.Abs(Width - Panel.Width) > 0.01) Width = Panel.Width;
+            if (Math.Abs(Height - Panel.Height) > 0.01) Height = Panel.Height;
+            if (WindowPlacement.Read(Handle) != target) WindowPlacement.Apply(Handle, target);
+            if (forceClientSync || (HasRendered && (Math.Abs(ActualWidth - Panel.Width) > 0.5 || Math.Abs(ActualHeight - Panel.Height) > 0.5)))
+            {
+                UpdateLayout();
+                WindowPlacement.SynchronizeClientSize(Handle);
+            }
+        }
+        finally { _syncingBounds = false; }
+    }
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (_closing || _moving || _nativeSizing || Handle == 0) return;
+        if (Math.Abs(newDpi.DpiScaleX - _display.Scale) < 0.01)
+        {
+            SyncNativeAndLogicalBounds(forceClientSync: true);
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+            {
+                if (!_closing && !_moving && !_nativeSizing && Handle != 0)
+                    SyncNativeAndLogicalBounds(forceClientSync: true);
+            });
+        }
+        else
+        {
+            DisplayDpiChanged?.Invoke();
         }
     }
     internal override bool TryMovePanel(PanelViewModel panel)
@@ -200,7 +267,13 @@ public sealed partial class PanelWindow : ItemWindow
         if (Panel.Locked || IsLayoutInteracting) return false;
         _moving = true; Workspace.BeginLayoutInteraction(); SetLayoutInteraction(true);
         _moveCancelled = false;
+        _moveInitialScale = WindowPlacement.ScaleForWindow(Handle, _display.Scale);
+        _moveLogicalOrigin = Panel.Bounds;
+        _moveOriginalMonitorId = Panel.Model.MonitorId;
+        _moveOriginalPreferredMonitorId = Panel.Model.PreferredMonitorId;
+        _moveOriginalPreferredBounds = Panel.Model.PreferredBounds;
         var initial = WindowPlacement.Read(Handle);
+        _moveInitialPhysical = initial;
         _moveOrigin = new(initial.X, initial.Y, initial.Width, initial.Height); _cursorOrigin = WindowPlacement.Cursor();
         try { MoveStarted?.Invoke(); move(); }
         finally
@@ -209,20 +282,40 @@ public sealed partial class PanelWindow : ItemWindow
             {
                 if (!_closing)
                 {
+                    var cancelled = _moveCancelled || Keyboard.IsKeyDown(Key.Escape);
                     var bounds = WindowPlacement.Read(Handle);
                     var center = new System.Drawing.Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
                     var display = Workspace.Displays.FirstOrDefault(d => d.Bounds.Contains(center)) ?? _display;
-                    _display = display;
-                    var merged = allowMerge && !_moveCancelled && !Keyboard.IsKeyDown(Key.Escape) && WindowPlacement.Cursor() is { } point && MergeTitleAt(point);
-                    if (!merged) Panel.CommitGeometry(display.Id, new((bounds.X - display.WorkingArea.X) / display.Scale,
-                        (bounds.Y - display.WorkingArea.Y) / display.Scale, bounds.Width / display.Scale, Panel.IsCollapsed ? Panel.Bounds.Height : bounds.Height / display.Scale),
-                        SurfaceWidth, SurfaceHeight);
-                    _moving = false; if (!merged) UpdateBounds(display);
+                    var moved = bounds.Location != _moveInitialPhysical.Location || !string.Equals(display.Id, _moveOriginalMonitorId, StringComparison.OrdinalIgnoreCase);
+                    if (cancelled && _moveLogicalOrigin is { } restoredBounds && _moveOriginalMonitorId is { } restoredMonitor)
+                    {
+                        var restoredDisplay = Workspace.ResolveDisplay(restoredMonitor);
+                        var changed = Panel.Model.Bounds != restoredBounds || !string.Equals(Panel.Model.MonitorId, restoredMonitor, StringComparison.OrdinalIgnoreCase);
+                        _display = restoredDisplay;
+                        Panel.Model.MonitorId = restoredMonitor;
+                        Panel.Model.Bounds = restoredBounds;
+                        Panel.Model.PreferredMonitorId = _moveOriginalPreferredMonitorId;
+                        Panel.Model.PreferredBounds = _moveOriginalPreferredBounds;
+                        _moving = false;
+                        if (changed) Workspace.RebuildPanels();
+                        UpdateBounds(restoredDisplay);
+                    }
+                    else
+                    {
+                        _display = display;
+                        var merged = allowMerge && !cancelled && WindowPlacement.Cursor() is { } point && MergeTitleAt(point);
+                        if (!merged && moved && _moveLogicalOrigin is { } originBounds)
+                            Panel.CommitGeometry(display.Id, new((bounds.X - display.WorkingArea.X) / display.Scale,
+                                (bounds.Y - display.WorkingArea.Y) / display.Scale, originBounds.Width, originBounds.Height),
+                                SurfaceWidth, SurfaceHeight);
+                        _moving = false; if (!merged) UpdateBounds(display);
+                    }
                 }
             }
             finally
             {
-                _moving = false; _moveOrigin = null; _cursorOrigin = null;
+                _moving = false; _moveOrigin = null; _moveLogicalOrigin = null; _moveOriginalMonitorId = null;
+                _moveOriginalPreferredMonitorId = null; _moveOriginalPreferredBounds = null; _cursorOrigin = null;
                 Workspace.EndDragFeedback();
                 Workspace.EndLayoutInteraction(); SetLayoutInteraction(false);
             }

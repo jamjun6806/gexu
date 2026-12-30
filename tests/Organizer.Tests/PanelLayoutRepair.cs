@@ -13,9 +13,11 @@ internal static class PanelLayoutRepair
         using var store = new SqliteWorkspaceStore(path, readOnly: report is null);
         var state = store.Load();
         var before = JsonSerializer.Serialize(state);
-        var original = state.Panels.ToDictionary(p => p.Id, p => (p.Bounds, p.MonitorId));
+        var original = state.Panels.ToDictionary(p => p.Id, p => (p.Bounds, p.MonitorId, p.PreferredBounds, p.PreferredMonitorId));
         var displays = DisplayService.Read();
-        foreach (var group in state.Panels.GroupBy(p => displays.FirstOrDefault(d => d.Id == p.MonitorId) ?? displays[0]))
+        var logicalDisplays = displays.Select(d => d.Logical).ToArray();
+        foreach (var group in state.Panels.GroupBy(p => WorkspaceService.MatchDisplay(logicalDisplays, p.MonitorId) is { } matched
+            ? displays.First(d => d.Id == matched.Id) : displays[0]))
         {
             var panels = group.OrderBy(p => p.Bounds.Y).ThenBy(p => p.Bounds.X).ToArray();
             var area = group.Key.Logical.WorkArea;
@@ -32,6 +34,8 @@ internal static class PanelLayoutRepair
                 panels[i].MonitorId = group.Key.Id;
                 panels[i].Bounds = new(left + (i % columns) * (width + gap), margin + (i / columns) * (height + gap),
                     Math.Min(panels[i].Bounds.Width, width), Math.Min(panels[i].Bounds.Height, height));
+                panels[i].PreferredMonitorId = null;
+                panels[i].PreferredBounds = null;
             }
         }
         new WorkspaceService(state).Validate();
@@ -49,7 +53,7 @@ internal static class PanelLayoutRepair
             }
         }
         var repaired = JsonSerializer.Serialize(state);
-        foreach (var p in state.Panels) { p.Bounds = original[p.Id].Bounds; p.MonitorId = original[p.Id].MonitorId; }
+        foreach (var p in state.Panels) { p.Bounds = original[p.Id].Bounds; p.MonitorId = original[p.Id].MonitorId; p.PreferredBounds = original[p.Id].PreferredBounds; p.PreferredMonitorId = original[p.Id].PreferredMonitorId; }
         if (JsonSerializer.Serialize(state) != before) throw new InvalidDataException("Repair changed metadata outside window geometry.");
         state = JsonSerializer.Deserialize<Workspace>(repaired)!;
         var backup = report is null ? null : Path.GetFullPath(report) + ".before.db";

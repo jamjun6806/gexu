@@ -52,7 +52,9 @@ public partial class SurfaceWindow : ItemWindow, System.ComponentModel.INotifyPr
         SurfaceWidth = display.Logical.WorkArea.Width; SurfaceHeight = display.Logical.WorkArea.Height;
         var spacing = DisplayService.IconSpacing(display.Scale); FreeTileWidth = Math.Max(60, spacing.X); FreeTileHeight = Math.Max(78, spacing.Y);
         Actions = new(this); InitializeComponent(); DataContext = this;
-        Width = SurfaceWidth; Height = SurfaceHeight; Left = display.WorkingArea.X / display.Scale; Top = display.WorkingArea.Y / display.Scale;
+        var initialScale = workspace.Displays.FirstOrDefault()?.Scale ?? display.Scale;
+        if (initialScale <= 0) initialScale = 1;
+        Width = SurfaceWidth; Height = SurfaceHeight; Left = display.WorkingArea.X / initialScale; Top = display.WorkingArea.Y / initialScale;
         if (preview)
         {
             ShowInTaskbar = true; ShowActivated = true; WindowStartupLocation = WindowStartupLocation.CenterScreen;

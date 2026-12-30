@@ -262,11 +262,16 @@ public sealed class PanelViewModel : ObservableObject
         if (Locked) return;
         CommitGeometry(Model.MonitorId, Bounds with { Width = Width + dx, Height = Height + dy }, maxWidth, maxHeight);
     }
-    internal void CommitGeometry(string monitor, RectD bounds, double maxWidth, double maxHeight)
+    internal void CommitGeometry(string monitor, RectD bounds, double maxWidth, double maxHeight, bool preservePreferred = false)
     {
         var before = Bounds; var next = WorkspaceService.ClampPanel(bounds, IsCollapsed, maxWidth, maxHeight);
-        if (before == next && Model.MonitorId == monitor) return;
+        var clearPreferred = !preservePreferred && (Model.PreferredMonitorId is not null || Model.PreferredBounds is not null);
+        if (before == next && Model.MonitorId == monitor && !clearPreferred) return;
         Model.MonitorId = monitor; Model.Bounds = next;
+        if (!preservePreferred)
+        {
+            Model.PreferredMonitorId = null; Model.PreferredBounds = null;
+        }
         if (before.X != next.X) Notify(nameof(X)); if (before.Y != next.Y) Notify(nameof(Y));
         if (before.Width != next.Width) Notify(nameof(Width)); if (before.Height != next.Height) Notify(nameof(Height));
         if (before.Width != next.Width)

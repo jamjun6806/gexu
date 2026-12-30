@@ -221,7 +221,90 @@ internal static partial class UiSmokeChecks
             Check(exit && retainedGuard.Detached && !retainedGuard.Disposed && retainedHost.Released == false && recovery.Windows.Count == 0,
                 "failed restoration retains the recovery lease and watchdog and requests owner exit");
         }
+        await CheckMixedDpiDisplaysAsync(shared, cases, root);
         File.Delete(dropPath);
+    }
+    private static async Task CheckMixedDpiDisplaysAsync(WorkspaceViewModel shared, List<string> cases, string root)
+    {
+        void Check(bool value, string name) { if (!value) throw new InvalidOperationException("Lifecycle verification failed: " + name); cases.Add(name); }
+        var ext = new PhysicalDisplay(@"MONITOR\TEST_EXT\1", new(0, 0, 1920, 1080), new(0, 0, 1920, 1032), 1.0, [@"\\.\DISPLAY2"]);
+        var main = new PhysicalDisplay(@"MONITOR\TEST_MAIN\2", new(1920, 0, 2880, 1800), new(1920, 0, 2880, 1704), 2.0, [@"\\.\DISPLAY1"]);
+        var cloneLow = new PhysicalDisplay(@"MONITOR\TEST_EXT\1", new(0, 0, 1920, 1080), new(0, 0, 1920, 1032), 2.0, [main.Id, @"\\.\DISPLAY1"]);
+        var currentDisplays = new[] { ext, main };
+
+        var catalog = new MutableCatalog { Items = [new DesktopItem("dpi:0", Path.Combine(root, "dpi-0.txt"), "Dpi Item", ItemKind.File)] };
+        using var workspace = new WorkspaceViewModel(new(new Workspace()), new MemoryStore(), catalog, shared.Shell, shared.Icons);
+        workspace.SetDisplays(currentDisplays);
+        await workspace.RefreshAsync();
+        workspace.Service.CreatePanel("待整理", @"\\.\DISPLAY1", new(550, 0, 440, 480));
+        workspace.Service.CreatePanel("文件", @"\\.\DISPLAY1", new(990, 0, 450, 852));
+        workspace.SetDisplays(currentDisplays);
+
+        var projection = new ControlledProjection();
+        var host = new SessionTestHost();
+        var guard = new SessionTestGuard();
+        await using var session = new NativePanelSession(workspace, Path.Combine(root, "mixed-dpi"), projection, new()
+        {
+            Displays = () => currentDisplays, ObserveChanges = false, Heartbeat = false,
+            Host = () => host, Recovery = (_, _) => guard
+        });
+        await session.StartAsync();
+        await Render();
+
+        var inboxWindow = session.Windows.Single(w => w.Panel.Title == "待整理");
+        var filesWindow = session.Windows.Single(w => w.Panel.Title == "文件");
+        Check(inboxWindow.Panel.Model.MonitorId == main.Id && filesWindow.Panel.Model.MonitorId == main.Id,
+            "mixed-DPI session upgrades legacy GDI MonitorId to hardware ID");
+        Check(inboxWindow.Panel.Width == 440 && inboxWindow.Panel.Height == 480
+            && filesWindow.Panel.Width == 450 && filesWindow.Panel.Height == 852,
+            "mixed-DPI session preserves logical dimensions on 200% secondary monitor");
+        Check(WindowPlacement.Read(inboxWindow.Handle) == inboxWindow.PhysicalBounds
+            && WindowPlacement.Read(filesWindow.Handle) == filesWindow.PhysicalBounds,
+            "mixed-DPI windows match exact PhysicalBounds after initial creation");
+
+        // Moving across a mixed-DPI boundary must preserve logical width and height.
+        var origBounds = WindowPlacement.Read(inboxWindow.Handle);
+        inboxWindow.RunMoveGesture(() => WindowPlacement.Apply(inboxWindow.Handle, new(400, 100, origBounds.Width, origBounds.Height)));
+        Check(inboxWindow.Panel.Model.MonitorId == ext.Id
+            && inboxWindow.Panel.Width == 440 && inboxWindow.Panel.Height == 480,
+            "moving a panel across mixed-DPI screens preserves logical width and height");
+
+        // Move back to main before testing clone/restore hot refresh.
+        var movedBounds = WindowPlacement.Read(inboxWindow.Handle);
+        inboxWindow.RunMoveGesture(() => WindowPlacement.Apply(inboxWindow.Handle, new(3020, 0, movedBounds.Width, movedBounds.Height)));
+        Check(inboxWindow.Panel.Model.MonitorId == main.Id
+            && inboxWindow.Panel.Width == 440 && inboxWindow.Panel.Height == 480,
+            "moving back to 200% screen preserves logical width and height");
+
+        // Passing through a smaller monitor and returning in one gesture must preserve original logical size.
+        var smallDisplay = new PhysicalDisplay(@"MONITOR\TEST_SMALL\3", new(0, 1080, 1280, 720), new(0, 1080, 1280, 672), 1.5, [@"\\.\DISPLAY3"]);
+        currentDisplays = [ext, main, smallDisplay];
+        workspace.SetDisplays(currentDisplays);
+        var filesOrig = WindowPlacement.Read(filesWindow.Handle);
+        filesWindow.RunMoveGesture(() =>
+        {
+            WindowPlacement.Apply(filesWindow.Handle, new(100, 1100, filesOrig.Width, filesOrig.Height));
+            WindowPlacement.Apply(filesWindow.Handle, new(3900, 0, filesOrig.Width, filesOrig.Height));
+        });
+        Check(filesWindow.Panel.Width == 450 && filesWindow.Panel.Height == 852,
+            "passing through a smaller monitor in a single move gesture preserves original logical dimensions");
+
+        currentDisplays = [ext, main];
+        workspace.SetDisplays(currentDisplays);
+        var appliesBefore = projection.Applies;
+        currentDisplays = [cloneLow];
+        await session.RefreshDisplaysAsync();
+        await Render();
+        Check(filesWindow.Panel.Height <= 516 && filesWindow.Panel.Model.PreferredBounds == new RectD(990, 0, 450, 852),
+            "hot display shrink clamps active window while preserving preferred layout");
+
+        currentDisplays = [ext, main];
+        await session.RefreshDisplaysAsync();
+        await Render();
+        Check(filesWindow.Panel.Model.MonitorId == main.Id && filesWindow.Panel.Width == 450 && filesWindow.Panel.Height == 852
+            && inboxWindow.Panel.Width == 440 && inboxWindow.Panel.Height == 480
+            && projection.Applies == appliesBefore,
+            "hot display restore recovers exact original sizes without reentering native Explorer projection");
     }
     private static async Task AwaitCondition(Func<bool> condition)
     {

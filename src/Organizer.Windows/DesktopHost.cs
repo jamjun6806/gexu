@@ -72,7 +72,7 @@ public sealed class DesktopHost : IDesktopSurfaceHost
         var previous = NativeMethods.GetWindow(desktopRoot, 3);
         var flags = 0x0010U | 0x0020U | 0x0040U;
         if (previous == surface) flags |= 0x0004;
-        if (!NativeMethods.SetWindowPos(surface, previous, physicalBounds.X, physicalBounds.Y, physicalBounds.Width, physicalBounds.Height, flags))
+        if (!WindowPlacement.SetBoundsDpiSafe(surface, previous, physicalBounds, flags))
         {
             var error = Marshal.GetLastPInvokeError();
             if (error != ErrorAccessDenied)
@@ -80,7 +80,7 @@ public sealed class DesktopHost : IDesktopSurfaceHost
 
             // Some system windows cannot be used as Z-order anchors. Explorer's
             // desktop may stay below HWND_BOTTOM, so verify the actual position.
-            if (!NativeMethods.SetWindowPos(surface, HwndBottom, physicalBounds.X, physicalBounds.Y, physicalBounds.Width, physicalBounds.Height, flags & ~0x0004U))
+            if (!WindowPlacement.SetBoundsDpiSafe(surface, HwndBottom, physicalBounds, flags & ~0x0004U))
                 throw new Win32Exception(Marshal.GetLastPInvokeError(), "无法定位桌面分区窗口，已保留 Windows 桌面。");
             if (NativeMethods.GetWindow(desktopRoot, 3) != surface)
                 throw new InvalidOperationException("分区窗口未能放到 Windows 桌面上方，已保留原生桌面。");
@@ -115,7 +115,7 @@ public sealed class DesktopHost : IDesktopSurfaceHost
     public void UpdateSurface(nint surface, System.Drawing.Rectangle bounds)
     {
         if (!_surfaces.Any(s => s.Window == surface)) { Attach(surface, bounds); return; }
-        if (!NativeMethods.SetWindowPos(surface, 0, bounds.X, bounds.Y, bounds.Width, bounds.Height, 0x0010 | 0x0004)) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        if (!WindowPlacement.SetBoundsDpiSafe(surface, 0, bounds, 0x0010 | 0x0004)) throw new Win32Exception(Marshal.GetLastPInvokeError());
     }
     public void RemoveSurface(nint surface)
     {

@@ -133,7 +133,9 @@ public sealed class WorkspaceService(Workspace workspace)
         var source = State.Panels.Single(p => p.CollectionIds.Contains(id));
         if (source.CollectionIds.Count == 1)
         {
-            source.MonitorId = monitorId; source.Bounds = bounds; return source;
+            source.MonitorId = monitorId; source.Bounds = bounds;
+            source.PreferredMonitorId = null; source.PreferredBounds = null;
+            return source;
         }
         var panel = new Panel { MonitorId = monitorId, Bounds = bounds, Color = source.Color, Opacity = source.Opacity,
             FontSize = source.FontSize, IconSize = source.IconSize, View = source.View, IsCollapsed = source.IsCollapsed };
@@ -165,7 +167,7 @@ public sealed class WorkspaceService(Workspace workspace)
                 do { position = new PointD(16 + count / 9 * 100, 16 + count % 9 * 102); count++; }
                 while (occupied.Contains((primary.Id, position)));
             }
-            var display = displays.FirstOrDefault(d => Contains(d.WorkArea, position)) ?? primary;
+            var display = MatchDisplay(displays, position) ?? primary;
             var local = new PointD(position.X - display.WorkArea.X, position.Y - display.WorkArea.Y);
             State.Items[item.Id] = new ItemState { Id = item.Id, LastLocation = item.Location, MonitorId = display.Id, Position = local };
             occupied.Add((display.Id, local));
@@ -173,18 +175,50 @@ public sealed class WorkspaceService(Workspace workspace)
         ClampToDisplays(displays);
     }
 
+    public static DisplayInfo? MatchDisplay(IReadOnlyList<DisplayInfo> displays, string? monitorId)
+    {
+        if (string.IsNullOrWhiteSpace(monitorId)) return null;
+        return displays.FirstOrDefault(d => string.Equals(d.Id, monitorId, StringComparison.OrdinalIgnoreCase))
+            ?? displays.FirstOrDefault(d => d.Aliases?.Any(a => string.Equals(a, monitorId, StringComparison.OrdinalIgnoreCase)) == true);
+    }
+    private static DisplayInfo? MatchDisplay(IReadOnlyList<DisplayInfo> displays, PointD position)
+        => displays.FirstOrDefault(d => Contains(d.WorkArea, position));
+
     public void ClampToDisplays(IReadOnlyList<DisplayInfo> displays)
     {
         if (displays.Count == 0) return;
         foreach (var panel in State.Panels)
         {
-            var display = displays.FirstOrDefault(d => d.Id == panel.MonitorId) ?? displays[0];
+            var sourceMonitorId = !string.IsNullOrWhiteSpace(panel.PreferredMonitorId) ? panel.PreferredMonitorId : panel.MonitorId;
+            var sourceBounds = panel.PreferredBounds ?? panel.Bounds;
+            var matched = MatchDisplay(displays, sourceMonitorId);
+            var isCloneGroup = matched is not null
+                && matched.Aliases?.Any(a => !a.StartsWith(@"\\.\", StringComparison.Ordinal)) == true;
+            if (matched is not null
+                && !isCloneGroup
+                && sourceMonitorId.StartsWith(@"\\.\", StringComparison.Ordinal)
+                && !string.Equals(sourceMonitorId, matched.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                sourceMonitorId = matched.Id;
+            }
+            var display = matched ?? MatchDisplay(displays, panel.MonitorId) ?? displays[0];
+            var clamped = ClampPanel(sourceBounds, panel.IsCollapsed, display.WorkArea.Width, display.WorkArea.Height);
             panel.MonitorId = display.Id;
-            panel.Bounds = ClampPanel(panel.Bounds, panel.IsCollapsed, display.WorkArea.Width, display.WorkArea.Height);
+            panel.Bounds = clamped;
+            if (matched is not null && string.Equals(display.Id, sourceMonitorId, StringComparison.OrdinalIgnoreCase) && clamped == sourceBounds)
+            {
+                panel.PreferredMonitorId = null;
+                panel.PreferredBounds = null;
+            }
+            else
+            {
+                panel.PreferredMonitorId = sourceMonitorId;
+                panel.PreferredBounds = sourceBounds;
+            }
         }
         foreach (var item in State.Items.Values)
         {
-            var display = displays.FirstOrDefault(d => d.Id == item.MonitorId) ?? displays[0];
+            var display = MatchDisplay(displays, item.MonitorId) ?? displays[0];
             item.MonitorId = display.Id;
             item.Position = new(Math.Clamp(item.Position.X, 0, Math.Max(0, display.WorkArea.Width - 100)), Math.Clamp(item.Position.Y, 0, Math.Max(0, display.WorkArea.Height - 100)));
         }
@@ -216,6 +250,8 @@ public sealed class WorkspaceService(Workspace workspace)
             var b = panel.Bounds;
             if (!double.IsFinite(b.X + b.Y + b.Width + b.Height) || b.Width <= 0 || b.Height <= 0 || !double.IsFinite(panel.Opacity + panel.FontSize + panel.IconSize) || panel.Opacity is < 0.2 or > 1 || panel.FontSize is < 10 or > 24 || panel.IconSize is < 24 or > 64)
                 throw new InvalidDataException("分区外观或尺寸无效。");
+            if (panel.PreferredBounds is { } pb && (!double.IsFinite(pb.X + pb.Y + pb.Width + pb.Height) || pb.Width <= 0 || pb.Height <= 0))
+                throw new InvalidDataException("分区首选尺寸无效。");
         }
         foreach (var item in State.Items.Values)
             if (!double.IsFinite(item.Position.X + item.Position.Y)) throw new InvalidDataException("图标位置无效。");

@@ -51,7 +51,7 @@ function Get-PrivateDesktopCleanup($output) {
             'ui-refresh-menu-timing.json', 'ui-single-insert.json', 'tab-icons.json',
             'workspace.before-gray-glass.bak', 'workspace.db')
         $subfolders = @('cancelled-retry', 'cancelled-start', 'failed-restore', 'failed-start',
-            'lifecycle', 'tab-icons', 'non-timeout', 'timeout-exhausted', 'timeout-recovery')
+            'lifecycle', 'mixed-dpi', 'tab-icons', 'non-timeout', 'timeout-exhausted', 'timeout-recovery')
         $subfilePattern = '^session-lifecycle[.]log$'
     }
     $files = [Collections.Generic.List[string]]::new()

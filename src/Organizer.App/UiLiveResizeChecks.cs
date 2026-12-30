@@ -80,7 +80,7 @@ internal static partial class UiSmokeChecks
             var samples = new List<object>();
             foreach (var side in new[] { 1, 2 })
             {
-                var stopDelta = side == 1 ? 84 : -48;
+                var stopDelta = (int)Math.Round((side == 1 ? 84 : -48) * scale / 2.0);
                 var startX = side == 1 ? origin.Left + 5 : origin.Right - 5;
                 var pointer = startX + (side == 1 ? -stopDelta : stopDelta);
                 var intended = PanelWindow.AtHorizontalPointer(panel.Bounds, side, startX, pointer, scale);
@@ -95,7 +95,9 @@ internal static partial class UiSmokeChecks
                 try
                 {
                     var timer = System.Diagnostics.Stopwatch.StartNew();
-                    foreach (var delta in new[] { 5, 19, 51, 89, 132, 178, 114, 68, 17, -21, -57, -102, -61, -14, stopDelta })
+                    var burstDeltas = new[] { 5, 19, 51, 89, 132, 178, 114, 68, 17, -21, -57, -102, -61, -14 }
+                        .Select(d => (int)Math.Round(d * scale / 2.0)).Append(stopDelta);
+                    foreach (var delta in burstDeltas)
                     {
                         var target = new System.Drawing.Rectangle(origin.X - (side == 1 ? delta : 0),
                             origin.Y, origin.Width + delta, origin.Height);
