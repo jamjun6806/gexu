@@ -149,5 +149,103 @@ internal static class AutoOrganizeChecks
         {
             try { File.Delete(dbPath); } catch { }
         }
+
+        // Smart partition two-tier classification rules (System / Development / Software / Document).
+        var smart = new WorkspaceService(new Workspace());
+        var sysCol = smart.CreatePanel("系统", "main", new(20, 20, 300, 400)).ActiveCollectionId;
+        var devCol = smart.CreatePanel("开发", "main", new(340, 20, 300, 400)).ActiveCollectionId;
+        var appCol = smart.CreatePanel("软件", "main", new(660, 20, 300, 400)).ActiveCollectionId;
+        var docCol = smart.CreatePanel("文件", "main", new(980, 20, 300, 400)).ActiveCollectionId;
+
+        var smartCatalog = new Dictionary<string, DesktopItem>(StringComparer.Ordinal)
+        {
+            ["sysPc"] = new("sysPc", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "此电脑", ItemKind.System),
+            ["sysBin"] = new("sysBin", "::{645FF040-5081-101B-9F08-00AA002F954E}", "回收站", ItemKind.System),
+            ["sysMgr"] = new("sysMgr", @"C:\Users\Public\Desktop\联想电脑管家.lnk", "联想电脑管家", ItemKind.Shortcut),
+            ["devAg"] = new("devAg", @"C:\Desktop\Antigravity.lnk", "Antigravity", ItemKind.Shortcut, TargetHint: "Antigravity - Agentic Desktop Application"),
+            ["devCode"] = new("devCode", @"C:\Desktop\Visual Studio Code.lnk", "Visual Studio Code", ItemKind.Shortcut),
+            ["devDocker"] = new("devDocker", @"C:\Desktop\Docker Desktop.lnk", "Docker Desktop", ItemKind.Shortcut),
+            ["devWx"] = new("devWx", @"C:\Desktop\微信开发者工具.lnk", "微信开发者工具", ItemKind.Shortcut),
+            ["devClaude"] = new("devClaude", @"C:\Desktop\Claude.lnk", "Claude", ItemKind.Shortcut, TargetHint: "chrome_proxy.exe"),
+            ["devPy"] = new("devPy", @"C:\Desktop\main.py", "main.py", ItemKind.File),
+            ["appWx"] = new("appWx", @"C:\Users\Public\Desktop\微信.lnk", "微信", ItemKind.Shortcut),
+            ["appChrome"] = new("appChrome", @"C:\Users\Public\Desktop\Google Chrome.lnk", "Google Chrome", ItemKind.Shortcut),
+            ["appMeet"] = new("appMeet", @"C:\Users\Public\Desktop\腾讯会议.lnk", "腾讯会议", ItemKind.Shortcut),
+            ["docPdf"] = new("docPdf", @"C:\Desktop\季度运营方案.pdf", "季度运营方案.pdf", ItemKind.File),
+            ["docWxPpt"] = new("docWxPpt", @"C:\Desktop\微信渠道推广方案.pptx", "微信渠道推广方案.pptx", ItemKind.File),
+            ["ambigLnk"] = new("ambigLnk", @"C:\Desktop\无界.lnk", "无界", ItemKind.Shortcut),
+            ["ambigDir"] = new("ambigDir", @"C:\Desktop\1229最新", "1229最新", ItemKind.Folder),
+            ["ambigZip"] = new("ambigZip", @"C:\Desktop\资料包.zip", "资料包.zip", ItemKind.File),
+            ["tempLock"] = new("tempLock", @"C:\Desktop\~$草稿.docx", "~$草稿.docx", ItemKind.File),
+        };
+
+        var plan = AutoOrganizeEngine.PlanSmartPartition(smart.State, smartCatalog).ToDictionary(m => m.Item.Id);
+        check(!plan.ContainsKey("tempLock"), "smart partition skips Office temp lock files");
+        check(plan["sysPc"].AutoAssigned && plan["sysPc"].TargetCollectionId == sysCol
+            && plan["sysBin"].AutoAssigned && plan["sysBin"].TargetCollectionId == sysCol
+            && plan["sysMgr"].AutoAssigned && plan["sysMgr"].TargetCollectionId == sysCol,
+            "smart partition assigns This PC, Recycle Bin, and PC Manager to System");
+        check(plan["devAg"].AutoAssigned && plan["devAg"].TargetCollectionId == devCol
+            && plan["devCode"].AutoAssigned && plan["devCode"].TargetCollectionId == devCol
+            && plan["devDocker"].AutoAssigned && plan["devDocker"].TargetCollectionId == devCol
+            && plan["devWx"].AutoAssigned && plan["devWx"].TargetCollectionId == devCol
+            && plan["devClaude"].AutoAssigned && plan["devClaude"].TargetCollectionId == devCol
+            && plan["devPy"].AutoAssigned && plan["devPy"].TargetCollectionId == devCol,
+            "smart partition assigns Antigravity, VS Code, Docker, WeChat DevTools, Claude, and .py to Development");
+        check(plan["appWx"].AutoAssigned && plan["appWx"].TargetCollectionId == appCol
+            && plan["appChrome"].AutoAssigned && plan["appChrome"].TargetCollectionId == appCol
+            && plan["appMeet"].AutoAssigned && plan["appMeet"].TargetCollectionId == appCol,
+            "smart partition assigns WeChat, Chrome, and Tencent Meeting to Software");
+        check(plan["docPdf"].AutoAssigned && plan["docPdf"].TargetCollectionId == docCol
+            && plan["docWxPpt"].AutoAssigned && plan["docWxPpt"].TargetCollectionId == docCol,
+            "smart partition assigns documents to Files without misclassifying software names inside document titles");
+        check(!plan["ambigLnk"].AutoAssigned && plan["ambigLnk"].TargetCollectionId is null
+            && !plan["ambigDir"].AutoAssigned && plan["ambigDir"].TargetCollectionId is null
+            && !plan["ambigZip"].AutoAssigned && plan["ambigZip"].TargetCollectionId is null,
+            "smart partition sends unfamiliar shortcuts, folders, and archives to Inbox for user confirmation");
+
+        // Learning a stem once upgrades an unfamiliar shortcut to high-confidence assignment.
+        AutoOrganizeEngine.RecordFeedback(smart.State, smartCatalog["ambigLnk"], appCol);
+        var learnedSuggestion = AutoOrganizeEngine.Suggest(smartCatalog["ambigLnk"], smart.State, smartCatalog);
+        check(learnedSuggestion is { IsHighConfidence: true } && learnedSuggestion.CollectionId == appCol,
+            "one-time user selection teaches normalized stem habit for future smart partitioning");
+
+        // Multiple Document collections reduce certainty so ambiguous docs go to Inbox.
+        var multiDoc = new WorkspaceService(new Workspace());
+        multiDoc.CreatePanel("文件", "main");
+        multiDoc.CreatePanel("方案资料", "main");
+        var ambigDocSuggestion = AutoOrganizeEngine.Suggest(smartCatalog["docPdf"], multiDoc.State, smartCatalog);
+        check(ambigDocSuggestion is not { IsHighConfidence: true },
+            "multiple competing Document categories avoid blind auto-assignment");
+
+        // Regression guards from Codex review:
+        // 1) A document referencing an existing software name must still go to Files, not Software.
+        smart.Assign(["appMeet"], appCol);
+        var meetDoc = new DesktopItem("meetDoc", @"C:\Desktop\腾讯会议操作指南.pdf", "腾讯会议操作指南.pdf", ItemKind.File);
+        var meetDocPlan = AutoOrganizeEngine.Suggest(meetDoc, smart.State, new Dictionary<string, DesktopItem>(smartCatalog) { ["meetDoc"] = meetDoc });
+        check(meetDocPlan is { IsHighConfidence: true } && meetDocPlan.CollectionId == docCol,
+            "document mentioning an existing software name still classifies to Files");
+
+        // 2) An unfamiliar Chrome WebApp must not auto-assign to Development via shared chrome_proxy hint words.
+        smart.Assign(["devClaude"], devCol);
+        var unknownWebApp = new DesktopItem("webAppX", @"C:\Desktop\未知小工具.lnk", "未知小工具", ItemKind.Shortcut, TargetHint: @"Chrome chrome_proxy.exe --profile-directory=Default");
+        var webAppSuggestion = AutoOrganizeEngine.Suggest(unknownWebApp, smart.State, new Dictionary<string, DesktopItem>(smartCatalog) { ["webAppX"] = unknownWebApp });
+        check(webAppSuggestion is not { IsHighConfidence: true },
+            "unfamiliar chrome_proxy web app does not inherit Development via generic launcher words");
+
+        // 3) System icon inside a Software collection must not turn Software into a System bucket.
+        var noSysWs = new WorkspaceService(new Workspace());
+        var swOnlyCol = noSysWs.CreatePanel("软件", "main").ActiveCollectionId;
+        noSysWs.Assign(["sysPc"], swOnlyCol);
+        var binSuggestion = AutoOrganizeEngine.Suggest(smartCatalog["sysBin"], noSysWs.State, smartCatalog);
+        check(binSuggestion is null,
+            "system item inside a Software category does not hijack Recycle Bin into Software");
+
+        // 4) ASCII category name matching uses whole-word boundaries (Dev must not match DeviceHelper).
+        var asciiDevWs = new WorkspaceService(new Workspace());
+        asciiDevWs.CreatePanel("Dev", "main");
+        var deviceHelper = new DesktopItem("devHelper", @"C:\Desktop\DeviceHelper.lnk", "DeviceHelper", ItemKind.Shortcut);
+        check(AutoOrganizeEngine.Suggest(deviceHelper, asciiDevWs.State, new Dictionary<string, DesktopItem> { ["devHelper"] = deviceHelper }) is null,
+            "ASCII category name matching enforces whole-word boundaries");
     }
 }

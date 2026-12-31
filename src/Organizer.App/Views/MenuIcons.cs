@@ -34,6 +34,7 @@ internal static class MenuIcons
     internal static UIElement Rename() => Glyph("M 9.8,3.2 L 12.8,6.2 M 3,13 L 3.8,9.2 L 11.1,1.9 C 11.6,1.4 12.4,1.4 12.9,1.9 L 14.1,3.1 C 14.6,3.6 14.6,4.4 14.1,4.9 L 6.8,12.2 Z");
     internal static UIElement Dissolve() => Glyph("M 3,5 L 13,5 M 6,5 L 6,3.2 C 6,2.5 6.5,2 7.2,2 L 8.8,2 C 9.5,2 10,2.5 10,3.2 L 10,5 M 4.5,5 L 5.2,13 C 5.3,13.6 5.8,14 6.4,14 L 9.6,14 C 10.2,14 10.7,13.6 10.8,13 L 11.5,5 M 6.8,7.8 L 6.8,11.2 M 9.2,7.8 L 9.2,11.2", DangerBrush);
     internal static UIElement Inbox() => Glyph("M 2,9 L 4,3 C 4.2,2.4 4.7,2 5.4,2 L 10.6,2 C 11.3,2 11.8,2.4 12,3 L 14,9 L 14,12.5 C 14,13.3 13.3,14 12.5,14 L 3.5,14 C 2.7,14 2,13.3 2,12.5 Z M 2,9 L 5.5,9 L 6.5,11 L 9.5,11 L 10.5,9 L 14,9", AccentBrush);
+    internal static UIElement SmartPartition() => Glyph("M 8,1.5 L 9.6,6.4 L 14.5,8 L 9.6,9.6 L 8,14.5 L 6.4,9.6 L 1.5,8 L 6.4,6.4 Z M 13,2 L 13,4.4 M 11.8,3.2 L 14.2,3.2", AccentBrush);
     internal static UIElement Sweep() => Glyph("M 8,2 L 8,10 M 4.8,6.8 L 8,10 L 11.2,6.8 M 2.5,12.5 L 13.5,12.5", AccentBrush);
     internal static UIElement Folder() => Glyph("M 2,4.5 C 2,3.4 2.9,2.5 4,2.5 L 6.6,2.5 L 8.1,4.2 L 12,4.2 C 13.1,4.2 14,5.1 14,6.2 L 14,12 C 14,13.1 13.1,14 12,14 L 4,14 C 2.9,14 2,13.1 2,12 Z");
     internal static UIElement RestoreDesktop() => Glyph("M 6,3 L 2.5,6.5 L 6,10 M 3,6.5 L 10,6.5 C 12,6.5 13.5,8 13.5,10 C 13.5,12 12,13.5 10,13.5 L 6,13.5");

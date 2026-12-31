@@ -173,12 +173,13 @@ public partial class PanelControl : UserControl
     private void OnSearchKey(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && Panel.IsSearchOpen && !IsEditingTitle) { CloseSearch(); e.Handled = true; return; }
-        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && Panel.IsActiveInbox && !IsEditingTitle && !SearchEditor.IsKeyboardFocused && Panel.CanUndoAutoOrganize)
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && !IsEditingTitle && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase && Surface.Workspace.CanUndoAutoOrganize)
         {
             Surface.Workspace.UndoLastAutoOrganize();
             e.Handled = true;
         }
     }
+    private void OnSmartPartition(object sender, RoutedEventArgs e) => Surface.Workspace.SmartPartitionDesktop();
     private void OnSweepDesktop(object sender, RoutedEventArgs e) => Surface.Workspace.SweepDesktopToInbox(manual: true);
     private void OnAcceptAllSuggestions(object sender, RoutedEventArgs e) => Surface.Workspace.AcceptAllInboxSuggestions();
     private void OnUndoAutoOrganize(object sender, RoutedEventArgs e) => Surface.Workspace.UndoLastAutoOrganize();
@@ -194,6 +195,7 @@ public partial class PanelControl : UserControl
             menu.Items.Add(item);
         }
         AddToggle("开启定时自动收拢", settings.Enabled, () => workspace.UpdateAutoOrganizeSchedule(enabled: !settings.Enabled));
+        AddToggle("定时收拢时直分高把握项", settings.SmartAssignOnSweep, () => workspace.UpdateAutoOrganizeSchedule(smartAssignOnSweep: !settings.SmartAssignOnSweep));
         menu.Items.Add(new Separator());
         AddToggle("每 6 小时收拢一次", settings.Enabled && settings.IntervalHours == 6, () => workspace.UpdateAutoOrganizeSchedule(enabled: true, intervalHours: 6));
         AddToggle("每天收拢一次（推荐）", settings.Enabled && settings.IntervalHours == 24, () => workspace.UpdateAutoOrganizeSchedule(enabled: true, intervalHours: 24));

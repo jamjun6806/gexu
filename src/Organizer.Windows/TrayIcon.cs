@@ -11,7 +11,7 @@ public sealed class TrayIcon : IDisposable
     private readonly Font _menuFont;
 
     public TrayIcon(Action createPanel, Func<bool> startupEnabled, Action<bool> startupChanged, Action restore, Action quit,
-        Action? openInbox = null, Action? sweepInbox = null)
+        Action? openInbox = null, Action? sweepInbox = null, Action? smartPartition = null)
     {
         _menuFont = new Font("Microsoft YaHei UI", 9.5f);
         var menu = new System.Windows.Forms.ContextMenuStrip
@@ -40,6 +40,7 @@ public sealed class TrayIcon : IDisposable
         }
 
         AddItem("新建分区", createPanel);
+        if (smartPartition is not null) AddItem("智能划分桌面", smartPartition);
         if (openInbox is not null) AddItem("打开待整理区", openInbox);
         if (sweepInbox is not null) AddItem("立即收拢散落文件", sweepInbox);
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());

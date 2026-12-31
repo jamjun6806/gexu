@@ -156,5 +156,57 @@ internal static partial class UiSmokeChecks
                 "ignored item is skipped by subsequent sweeps");
         }
         finally { window.CloseForSession(); }
+
+        // End-to-end SmartPartitionDesktop() with System / Development / Software / Document + Inbox + Undo.
+        var smartCatalog = new MutableCatalog
+        {
+            Items =
+            [
+                new("keepDev", @"C:\Desktop\Existing.cs", "Existing.cs", ItemKind.File),
+                new("sPc", "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", "此电脑", ItemKind.System),
+                new("sBin", "::{645FF040-5081-101B-9F08-00AA002F954E}", "回收站", ItemKind.System),
+                new("sAg", @"C:\Desktop\Antigravity.lnk", "Antigravity", ItemKind.Shortcut),
+                new("sWx", @"C:\Desktop\微信.lnk", "微信", ItemKind.Shortcut),
+                new("sDoc", @"C:\Desktop\季度总结.pdf", "季度总结.pdf", ItemKind.File),
+                new("sUnknown", @"C:\Desktop\未知工具.lnk", "未知工具", ItemKind.Shortcut),
+            ]
+        };
+        using var smartWs = new WorkspaceViewModel(new(new Workspace()), new MemoryStore(), smartCatalog, shared.Shell, shared.Icons);
+        smartWs.SetDisplays([display]);
+        await smartWs.RefreshAsync();
+        var sSys = smartWs.Panels.Count == 0 ? null : smartWs.Panels[0];
+        smartWs.CreatePanel("系统", display.Id, new(20, 20));
+        smartWs.CreatePanel("开发", display.Id, new(260, 20));
+        smartWs.CreatePanel("软件", display.Id, new(500, 20));
+        smartWs.CreatePanel("文件", display.Id, new(740, 20));
+        sSys = smartWs.Panels[0];
+        var sysId = sSys.Active.Id;
+        var devId = smartWs.Panels[1].Active.Id;
+        var appId = smartWs.Panels[2].Active.Id;
+        var docId = smartWs.Panels[3].Active.Id;
+        smartWs.Assign(["keepDev"], devId, recordHabit: false);
+
+        var (autoCount, inboxCount) = smartWs.SmartPartitionDesktop();
+        var sInbox = smartWs.Service.FindInbox();
+        Check(autoCount == 5 && inboxCount == 1 && sInbox is not null
+            && smartWs.Service.OwnerOf("keepDev") == devId
+            && smartWs.Service.OwnerOf("sPc") == sysId
+            && smartWs.Service.OwnerOf("sBin") == sysId
+            && smartWs.Service.OwnerOf("sAg") == devId
+            && smartWs.Service.OwnerOf("sWx") == appId
+            && smartWs.Service.OwnerOf("sDoc") == docId
+            && smartWs.Service.OwnerOf("sUnknown") == sInbox.Id,
+            "smart partition assigns high-confidence items to matching categories and routes uncertain items to inbox");
+
+        var undone = smartWs.UndoLastAutoOrganize();
+        Check(undone && smartWs.Service.FindInbox() is null
+            && smartWs.Service.OwnerOf("keepDev") == devId
+            && smartWs.Service.OwnerOf("sPc") is null
+            && smartWs.Service.OwnerOf("sBin") is null
+            && smartWs.Service.OwnerOf("sAg") is null
+            && smartWs.Service.OwnerOf("sWx") is null
+            && smartWs.Service.OwnerOf("sDoc") is null
+            && smartWs.Service.OwnerOf("sUnknown") is null,
+            "one-step undo restores all smart-partitioned items and removes auto-created empty inbox");
     }
 }

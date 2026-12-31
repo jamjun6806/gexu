@@ -5,7 +5,7 @@ public enum ItemView { Icons, List }
 public sealed record PointD(double X, double Y);
 public sealed record RectD(double X, double Y, double Width, double Height);
 public sealed record DisplayInfo(string Id, RectD WorkArea, double Scale, IReadOnlyList<string>? Aliases = null);
-public sealed record DesktopItem(string Id, string Location, string Name, ItemKind Kind, PointD? OriginalPosition = null);
+public sealed record DesktopItem(string Id, string Location, string Name, ItemKind Kind, PointD? OriginalPosition = null, string? TargetHint = null);
 
 public sealed class Panel
 {
@@ -47,6 +47,7 @@ public sealed class HabitEntry
 public sealed class AutoOrganizeSettings
 {
     public bool Enabled { get; set; } = true;
+    public bool SmartAssignOnSweep { get; set; } = true;
     public int IntervalHours { get; set; } = 24;
     public int CountThreshold { get; set; } = 8;
     public int RecentFileGraceMinutes { get; set; } = 120;
@@ -55,9 +56,9 @@ public sealed class AutoOrganizeSettings
     public List<HabitEntry> Habits { get; set; } = [];
 }
 
-public sealed record ClassificationSuggestion(Guid CollectionId, string CollectionName, string Reason, double Score);
+public sealed record ClassificationSuggestion(Guid CollectionId, string CollectionName, string Reason, double Score, bool IsHighConfidence = false);
 public sealed record AutoOrganizeUndoItem(string ItemId, Guid? PreviousCollectionId, Guid? ExpectedCurrentCollectionId);
-public sealed record AutoOrganizeUndoEntry(string Description, IReadOnlyList<AutoOrganizeUndoItem> Items, IReadOnlyList<string>? AddedIgnoredIds = null);
+public sealed record AutoOrganizeUndoEntry(string Description, IReadOnlyList<AutoOrganizeUndoItem> Items, IReadOnlyList<string>? AddedIgnoredIds = null, Guid? CreatedInboxCollectionId = null);
 
 public sealed class ItemState
 {

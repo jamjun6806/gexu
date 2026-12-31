@@ -57,6 +57,7 @@ internal static class PanelMenu
         Add("解散分区", () => Edit(() => workspace.Service.DeletePanel(panel.Id)), MenuIcons.Dissolve(), danger: true, toolTip: "文件回到桌面，原文件保留");
         Add("解散分类", () => Edit(() => workspace.Service.DeleteCollection(panel.Model.ActiveCollectionId)), MenuIcons.Dissolve(), danger: true, toolTip: "文件回到桌面，原文件保留");
         menu.Items.Add(new Separator());
+        Add("智能划分桌面", () => workspace.SmartPartitionDesktop(), MenuIcons.SmartPartition(), toolTip: "自动将高把握项目归入系统/开发/软件/文件等分区，拿不准的放入待整理");
         Add("打开待整理区", () => workspace.EnsureInboxPanel(panel.Model.MonitorId, new(panel.X + 32, panel.Y + 32)), MenuIcons.Inbox());
         Add("收拢散落文件", () => workspace.SweepDesktopToInbox(manual: true), MenuIcons.Sweep());
         return menu;

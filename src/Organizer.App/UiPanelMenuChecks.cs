@@ -36,7 +36,7 @@ internal static partial class UiSmokeChecks
             var menu = PanelMenu.Build(panel, workspace, control);
             var firstItem = menu.Items[0];
             var menuItems = menu.Items.OfType<MenuItem>().ToArray();
-            Check(menu.OverridesDefaultStyle && menuItems.Length == 7 && menuItems.All(item => item.OverridesDefaultStyle && item.Icon is not null)
+            Check(menu.OverridesDefaultStyle && menuItems.Length == 8 && menuItems.All(item => item.OverridesDefaultStyle && item.Icon is not null)
                 && Equals(menuItems[3].Tag, "Danger") && Equals(menuItems[4].Tag, "Danger"),
                 "all partition menu items use custom style with vector icons and mark dissolve actions as danger");
             var icoPath = Path.Combine(AppContext.BaseDirectory, "Gexu.ico");

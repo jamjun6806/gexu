@@ -1,3 +1,14 @@
+# 分区智能划分与两级置信度归类（2026-12-30）
+
+新增一键「智能划分」能力，支持按语义角色（`系统 / 开发 / 软件 / 文件`）将桌面散落项与「待整理」内项目做两级置信度分流：高把握项直分正式分区（如 `此电脑 / 回收站 / 电脑管家` → 系统，`Antigravity / VS Code / Docker / Claude / 微信开发者工具` → 开发，`微信 / Chrome / 腾讯会议` → 软件，唯一文档分类下的办公文档与图片 → 文件），拿不准项（陌生快捷方式、普通文件夹、压缩包、竞争文档）放入「待整理」交用户决定并记录归一化词干习惯（`stem:*`），跳过 `~$*`、`desktop.ini`、`.DS_Store`。
+
+- 经本机 Codex CLI 独立审查并修复全部发现：编译可见性（`CategoryRole` 设为 `internal`、移除跨程序集 `index.Candidates`）、分类名优先于包含系统项判定、过滤 `chrome_proxy` 通用启动器词、跨角色中文重叠词总分封顶、ASCII 分类名整词边界匹配、`.lnk` 缓存按修改时间校验与 FIFO 淘汰、`TryReadShortcutHint` 补充容错、撤销时回收自动创建且仍为空的收件箱、`InboxBar` 改用 `WrapPanel` 防窄窗口挤压、`Ctrl+Z` 守卫改为 `TextBoxBase`、`includeSystemItems=false` 统一覆盖 `UserProfile`。
+- 构建与回归：Release `scripts/build.ps1` 与 Debug `scripts/test.ps1 -UI` 均通过（0 警告、0 错误；全部单元测试、95 项隔离原生测试与全部隔离 UI 测试含新增智能划分端到端与撤销用例全绿，未切换用户输入桌面）。
+- 双机同步结果（`Organizer.dll` SHA-256 `5C9DAF00EFBBB0F580E38DD50890261F50CDEDE6DADFBAD5A5DC5EC26464ED16`）：
+  - 二号机（独立包）已热更新并脱离重启就绪：`Organizer` PID `37612`、`Organizer.Recovery` PID `35308`、`explorer` PID `13880` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`，双屏窗口尺寸 `待整理 (3020,0,880×1704)` 与 `文件 (3900,0,900×1704)` 精准匹配（DPI `192`），未改动用户既有分区归属。
+  - 初号机（轻量包）已通过 `pending-update` 同步更新并正常重启就绪：`Organizer` PID `12296`、`Organizer.Recovery` PID `40100`、`explorer` PID `13660` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`（3 个分区、8 个分类完整保留）；临时私密 Gist 校验后已删除。
+- 未覆盖范围：尚未在用户真实点击「智能划分」后验收每项分类主观满意度，也未在网络重定向桌面或云占位 `.lnk` 场景实测 `IPersistFile.Load` 耗时。
+
 # 多显示器与混合 DPI 分区尺寸修复（2026-12-29）
 
 在二号机（`JAM`）真实双屏混合 DPI 环境中复现用户反馈问题：拓展屏 `MONITOR\AOC2401\{...}\0002`（`\\.\DISPLAY2`，主屏，1920×1080 @ 96 DPI）+ 本机屏 `MONITOR\LEN9123\{...}\0001`（`\\.\DISPLAY1`，1920..4800 @ 192 DPI）。旧版在创建 HWND 前按目标屏自身 DPI 换算 `Left`/`Top`，导致 `待整理`（`X=550, Y=0, Width=440, Height=480`）初始落入 96 DPI 主屏，随后 `SetWindowPos` 跨屏移入 192 DPI 本机屏时触发 `WM_DPICHANGED` 二次放大，分层渲染表面膨胀为 `1760×1920` 并垫在 `文件` 下方。

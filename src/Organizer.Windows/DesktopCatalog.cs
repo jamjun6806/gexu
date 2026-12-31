@@ -6,6 +6,11 @@ namespace Organizer.Windows;
 
 public sealed class DesktopCatalog(StaExecutor executor, NativeShellItems? projection = null) : IDesktopCatalog
 {
+    private const int MaxShortcutHintCache = 512;
+    private static readonly string UserProfilePath = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)).TrimEnd(Path.DirectorySeparatorChar);
+    private readonly Dictionary<string, (long LastWriteTicks, string? Hint)> _shortcutHints = new(StringComparer.Ordinal);
+    private readonly Queue<string> _shortcutHintOrder = new();
+
     public Task<IReadOnlyList<DesktopItem>> ReadAsync(CancellationToken cancellationToken = default)
         => CatalogSnapshotRetry.ReadAsync(() => executor.RunAsync(() => ReadSnapshot(cancellationToken)), cancellationToken);
     private IReadOnlyList<DesktopItem> ReadSnapshot(CancellationToken cancellationToken)
@@ -63,7 +68,7 @@ public sealed class DesktopCatalog(StaExecutor executor, NativeShellItems? proje
         }
     }
 
-    private static DesktopItem Describe(IShellFolder folder, IFolderView? view, NativeDesktop? desktop, nint pidl, out PointD? nativePoint)
+    private DesktopItem Describe(IShellFolder folder, IFolderView? view, NativeDesktop? desktop, nint pidl, out PointD? nativePoint)
     {
         var location = NativeMethods.PidlName(pidl, 0x80028000); var name = NativeMethods.PidlName(pidl, 0);
         uint attributes = 0x20000000 | 0x40000000 | 0x10000 | 0x00400000;
@@ -76,7 +81,42 @@ public sealed class DesktopCatalog(StaExecutor executor, NativeShellItems? proje
             nativePoint = new(point.X, point.Y); NativeMethods.ClientToScreen(desktop.IconWindow, ref point);
             position = new(point.X, point.Y);
         }
-        return new(Identity(location, kind), location, name, kind, position);
+        var id = Identity(location, kind);
+        string? hint = null;
+        if (kind == ItemKind.Shortcut && location.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            long lastWriteTicks = 0;
+            try { lastWriteTicks = File.GetLastWriteTimeUtc(location).Ticks; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+            if (!_shortcutHints.TryGetValue(id, out var cached) || cached.LastWriteTicks != lastWriteTicks || (cached.Hint is null && lastWriteTicks == 0))
+            {
+                if (!_shortcutHints.ContainsKey(id))
+                {
+                    while (_shortcutHints.Count >= MaxShortcutHintCache && _shortcutHintOrder.Count > 0)
+                    {
+                        var oldest = _shortcutHintOrder.Dequeue();
+                        _shortcutHints.Remove(oldest);
+                    }
+                    _shortcutHintOrder.Enqueue(id);
+                }
+                hint = ShellActions.TryReadShortcutHint(location);
+                _shortcutHints[id] = (lastWriteTicks, hint);
+            }
+            else
+            {
+                hint = cached.Hint;
+            }
+        }
+        else if (kind == ItemKind.Folder && !string.IsNullOrEmpty(UserProfilePath))
+        {
+            try
+            {
+                if (string.Equals(Path.GetFullPath(location).TrimEnd(Path.DirectorySeparatorChar), UserProfilePath, StringComparison.OrdinalIgnoreCase))
+                    hint = "shell:UserProfile";
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
+        }
+        return new(id, location, name, kind, position, hint);
     }
 
     private static IEnumerable<nint> Enumerate(IFolderView? view, IEnumIDList? list)

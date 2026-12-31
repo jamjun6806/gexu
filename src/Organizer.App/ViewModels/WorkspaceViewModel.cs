@@ -16,7 +16,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     private readonly Stack<AutoOrganizeUndoEntry> _undoStack = new();
     private const int MaxUndoEntries = 10;
     private bool _checkingRecycle, _recycleRefreshPending, _autoSweepRunning, _refreshingSuggestions;
-    private int _catalogFailures, _eligibleSweepCount;
+    private int _catalogFailures, _eligibleSweepCount, _eligibleSmartPartitionCount;
     private readonly Dictionary<string, ItemViewModel> _items = new(StringComparer.Ordinal);
     private bool _disposed;
     private int _layoutInteractions;
@@ -56,6 +56,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     public bool CanUndoAutoOrganize => _undoStack.Count > 0;
     public string UndoHint => _undoStack.Count > 0 ? "撤销：" + _undoStack.Peek().Description : "暂无可撤销操作";
     public int EligibleManualSweepCount => _eligibleSweepCount;
+    public int EligibleSmartPartitionCount => _eligibleSmartPartitionCount;
     public IReadOnlyList<(Guid CollectionId, string DisplayName, string CollectionName)> TargetCollections
     {
         get
@@ -123,7 +124,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         var owned = Service.State.Collections.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
         var ignored = settings.IgnoredItemIds.ToHashSet(StringComparer.Ordinal);
         var snapshot = _items.Values
-            .Where(i => !i.Missing && i.Item.Kind != ItemKind.System && !owned.Contains(i.Id) && !ignored.Contains(i.Id))
+            .Where(i => !i.Missing && i.Item.Kind != ItemKind.System && !AutoOrganizeEngine.IsIgnoredSystemOrTempFile(i.Item) && !owned.Contains(i.Id) && !ignored.Contains(i.Id))
             .Select(i => i.Item)
             .ToArray();
         if (snapshot.Length == 0) return;
@@ -193,6 +194,104 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         Changed();
         return panelVm;
     }
+    public (int AutoAssignedCount, int InboxCount) SmartPartitionDesktop()
+    {
+        var nonInboxCollections = Service.State.Collections.Where(c => !c.IsInbox).ToDictionary(c => c.Id);
+        if (nonInboxCollections.Count == 0)
+        {
+            Status = "请先创建目标分区（如系统、开发、软件、文件）后再执行智能划分";
+            return (0, 0);
+        }
+
+        var liveCatalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
+        var plan = AutoOrganizeEngine.PlanSmartPartition(Service.State, liveCatalog, includeInboxItems: true, includeSystemItems: true);
+        var existingInbox = Service.FindInbox();
+        Guid? createdInboxId = null;
+        var needsInboxPanel = existingInbox is null && plan.Any(m => !m.AutoAssigned);
+        if (needsInboxPanel)
+        {
+            EnsureInboxPanel();
+            existingInbox = Service.FindInbox()!;
+            createdInboxId = existingInbox.Id;
+        }
+
+        var undoItems = new List<AutoOrganizeUndoItem>(plan.Count);
+        var assignedByCollection = new Dictionary<Guid, int>();
+        var autoAssignedCount = 0;
+        var movedToInboxCount = 0;
+
+        foreach (var move in plan)
+        {
+            var targetId = move.AutoAssigned ? move.TargetCollectionId : existingInbox?.Id;
+            if (targetId is null) continue;
+            var previousOwner = Service.OwnerOf(move.Item.Id);
+            if (previousOwner == targetId) continue;
+
+            if (_items.TryGetValue(move.Item.Id, out var vm)) vm.IsSelected = false;
+            undoItems.Add(new AutoOrganizeUndoItem(move.Item.Id, previousOwner, targetId));
+            Service.Assign([move.Item.Id], targetId);
+
+            if (move.AutoAssigned)
+            {
+                autoAssignedCount++;
+                assignedByCollection[targetId.Value] = assignedByCollection.GetValueOrDefault(targetId.Value) + 1;
+            }
+            else
+            {
+                movedToInboxCount++;
+            }
+        }
+
+        var remainingInbox = existingInbox is null
+            ? 0
+            : existingInbox.ItemIds.Count(id => _items.TryGetValue(id, out var vm) && !vm.Missing);
+
+        if (undoItems.Count > 0)
+        {
+            PushUndo(new($"智能划分 {undoItems.Count} 个项目", undoItems, CreatedInboxCollectionId: createdInboxId));
+            SyncPanels(notifyGeometry: false);
+            Changed();
+
+            var parts = new List<string>(2);
+            if (autoAssignedCount > 0)
+            {
+                var breakdown = string.Join("、", assignedByCollection
+                    .OrderByDescending(p => p.Value)
+                    .Select(p => $"{nonInboxCollections[p.Key].Name} {p.Value}"));
+                parts.Add($"自动归入 {autoAssignedCount} 项（{breakdown}）");
+            }
+            if (movedToInboxCount > 0)
+                parts.Add($"{movedToInboxCount} 项待确认已放入「{existingInbox!.Name}」");
+            Status = "智能划分完成：" + string.Join("，", parts);
+        }
+        else if (remainingInbox > 0)
+        {
+            RefreshInboxSuggestions();
+            Status = $"「{existingInbox!.Name}」中有 {remainingInbox} 个拿不准的项目，请按需选择分区";
+        }
+        else
+        {
+            RefreshInboxSuggestions();
+            Status = "桌面项目均已按分区归类，无需再次划分";
+        }
+
+        if (remainingInbox > 0 && existingInbox is not null)
+        {
+            var host = Panels.FirstOrDefault(p => p.Model.CollectionIds.Contains(existingInbox.Id));
+            if (host is not null)
+            {
+                if (host.IsCollapsed)
+                {
+                    var display = ResolveDisplay(host.Model.MonitorId);
+                    host.ToggleCollapsed(display.Logical.WorkArea.Width, display.Logical.WorkArea.Height);
+                }
+                if (host.Active.Id != existingInbox.Id)
+                    host.Tabs.FirstOrDefault(t => t.Id == existingInbox.Id)?.Select.Execute(null);
+            }
+        }
+
+        return (autoAssignedCount, movedToInboxCount);
+    }
     private int CommitSweep(Collection inbox, IReadOnlyList<DesktopItem> candidates, DateTimeOffset now, bool manual)
     {
         if (candidates.Count == 0)
@@ -201,10 +300,39 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             RefreshInboxSuggestions();
             return 0;
         }
+        Service.State.AutoOrganize.LastSweepUtc = now;
+
+        if (!manual && Service.State.AutoOrganize.SmartAssignOnSweep && Service.State.Collections.Any(c => !c.IsInbox))
+        {
+            var liveCatalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
+            var index = AutoOrganizeEngine.BuildIndex(Service.State, liveCatalog);
+            var undoItems = new List<AutoOrganizeUndoItem>(candidates.Count);
+            var autoCount = 0;
+            var inboxCount = 0;
+            foreach (var candidate in candidates)
+            {
+                var suggestion = AutoOrganizeEngine.Suggest(candidate, index);
+                var targetId = suggestion is { IsHighConfidence: true } ? suggestion.CollectionId : inbox.Id;
+                if (_items.TryGetValue(candidate.Id, out var vm)) vm.IsSelected = false;
+                undoItems.Add(new AutoOrganizeUndoItem(candidate.Id, null, targetId));
+                Service.Assign([candidate.Id], targetId);
+                if (targetId == inbox.Id) inboxCount++; else autoCount++;
+            }
+            if (undoItems.Count > 0)
+            {
+                PushUndo(new($"定时智能收拢 {undoItems.Count} 个项目", undoItems));
+                SyncPanels(notifyGeometry: false);
+                Changed();
+                Status = autoCount > 0
+                    ? $"定时整理：自动归入 {autoCount} 项，{inboxCount} 项放入「{inbox.Name}」"
+                    : $"已收拢 {inboxCount} 个散落文件到「{inbox.Name}」";
+            }
+            return undoItems.Count;
+        }
+
         PushUndo(new(
             manual ? $"收拢 {candidates.Count} 个散落文件" : $"定时收拢 {candidates.Count} 个散落文件",
             candidates.Select(c => new AutoOrganizeUndoItem(c.Id, null, inbox.Id)).ToArray()));
-        Service.State.AutoOrganize.LastSweepUtc = now;
         Assign(candidates.Select(c => c.Id), inbox.Id, recordHabit: false);
         Status = $"已收拢 {candidates.Count} 个散落文件到「{inbox.Name}」";
         return candidates.Count;
@@ -327,6 +455,16 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             Service.Assign([record.ItemId], record.PreviousCollectionId);
             restored++;
         }
+        if (entry.CreatedInboxCollectionId is { } createdInboxId)
+        {
+            var createdInbox = Service.State.Collections.FirstOrDefault(c => c.Id == createdInboxId && c.IsInbox);
+            if (createdInbox is not null && createdInbox.ItemIds.Count == 0)
+            {
+                var hostPanel = Service.State.Panels.FirstOrDefault(p => p.CollectionIds.Contains(createdInboxId));
+                if (hostPanel is not null && hostPanel.CollectionIds.Count == 1)
+                    Service.DeleteCollection(createdInboxId);
+            }
+        }
         SyncPanels(notifyGeometry: false);
         Changed();
         Status = skipped > 0
@@ -334,10 +472,11 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             : "已撤销：" + entry.Description;
         return restored > 0;
     }
-    public void UpdateAutoOrganizeSchedule(bool? enabled = null, int? intervalHours = null, int? countThreshold = null, bool clearIgnored = false)
+    public void UpdateAutoOrganizeSchedule(bool? enabled = null, int? intervalHours = null, int? countThreshold = null, bool clearIgnored = false, bool? smartAssignOnSweep = null)
     {
         var settings = Service.State.AutoOrganize;
         if (enabled is { } en) settings.Enabled = en;
+        if (smartAssignOnSweep is { } smart) settings.SmartAssignOnSweep = smart;
         if (intervalHours is { } hours) settings.IntervalHours = Math.Clamp(hours, 0, 8760);
         if (countThreshold is { } count) settings.CountThreshold = Math.Clamp(count, 0, 10000);
         if (clearIgnored) Service.ClearIgnoredAutoCollect();
@@ -352,19 +491,28 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         {
             var owned = Service.State.Collections.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
             var ignored = Service.State.AutoOrganize.IgnoredItemIds.ToHashSet(StringComparer.Ordinal);
-            _eligibleSweepCount = _items.Values.Count(i => !i.Missing && i.Item.Kind != ItemKind.System && !owned.Contains(i.Id) && !ignored.Contains(i.Id));
+            _eligibleSweepCount = _items.Values.Count(i => !i.Missing && !AutoOrganizeEngine.IsSystemOrUserProfile(i.Item) && !AutoOrganizeEngine.IsIgnoredSystemOrTempFile(i.Item) && !owned.Contains(i.Id) && !ignored.Contains(i.Id));
 
+            var catalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
+            var index = AutoOrganizeEngine.BuildIndex(Service.State, catalog);
+            var hasSystemTarget = AutoOrganizeEngine.Suggest(new("sys:probe", "::{645FF040-5081-101B-9F08-00AA002F954E}", "回收站", ItemKind.System), index) is not null;
             var inbox = Service.FindInbox();
+            var smartCount = _eligibleSweepCount;
+            if (hasSystemTarget)
+                smartCount += _items.Values.Count(i => !i.Missing && AutoOrganizeEngine.IsSystemOrUserProfile(i.Item) && !owned.Contains(i.Id) && !ignored.Contains(i.Id));
             if (inbox is not null)
             {
-                var catalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
-                var index = AutoOrganizeEngine.BuildIndex(Service.State, catalog);
                 foreach (var id in inbox.ItemIds)
                 {
                     if (_items.TryGetValue(id, out var item) && !item.Missing)
-                        item.SetSuggestion(AutoOrganizeEngine.Suggest(item.Item, index));
+                    {
+                        var suggestion = AutoOrganizeEngine.Suggest(item.Item, index);
+                        item.SetSuggestion(suggestion);
+                        if (suggestion is { IsHighConfidence: true }) smartCount++;
+                    }
                 }
             }
+            _eligibleSmartPartitionCount = smartCount;
             foreach (var panel in Panels) panel.NotifyInboxState();
         }
         finally { _refreshingSuggestions = false; }

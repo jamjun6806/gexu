@@ -72,6 +72,49 @@ public sealed class ShellActions(StaExecutor executor) : IShellActions
         finally { Marshal.ReleaseComObject(shellLink); }
     }
 
+    /// <summary>Reads target path, chrome_proxy hint and description without calling Resolve (never blocks or shows dialogs).</summary>
+    internal static string? TryReadShortcutHint(string shortcutPath)
+    {
+        object? com = null;
+        try
+        {
+            com = new ShellLink();
+            var shellLink = (IShellLinkW)com;
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)shellLink).Load(shortcutPath, 0);
+            var target = new System.Text.StringBuilder(512);
+            var args = new System.Text.StringBuilder(512);
+            var desc = new System.Text.StringBuilder(512);
+            shellLink.GetPath(target, target.Capacity, 0, 4 /* SLGP_RAWPATH */);
+            shellLink.GetArguments(args, args.Capacity);
+            shellLink.GetDescription(desc, desc.Capacity);
+
+            var parts = new List<string>(3);
+            var targetPath = target.ToString().Trim();
+            if (targetPath.Length > 0)
+            {
+                var leaf = Path.GetFileName(targetPath);
+                var parent = Path.GetFileName(Path.GetDirectoryName(targetPath) ?? "");
+                if (!string.IsNullOrWhiteSpace(parent)) parts.Add(parent);
+                if (!string.IsNullOrWhiteSpace(leaf)) parts.Add(leaf);
+            }
+            var argsText = args.ToString();
+            if (argsText.Contains("chrome_proxy", StringComparison.OrdinalIgnoreCase))
+                parts.Add("chrome_proxy.exe");
+            var descText = desc.ToString().Trim();
+            if (descText.Length > 0)
+                parts.Add(descText.Length > 160 ? descText[..160] : descText);
+            return parts.Count == 0 ? null : string.Join(' ', parts);
+        }
+        catch (Exception e) when (e is COMException or InvalidCastException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (com is not null && Marshal.IsComObject(com)) Marshal.ReleaseComObject(com);
+        }
+    }
+
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     private class ShellLink;
 
