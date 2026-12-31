@@ -208,5 +208,124 @@ internal static partial class UiSmokeChecks
             && smartWs.Service.OwnerOf("sDoc") is null
             && smartWs.Service.OwnerOf("sUnknown") is null,
             "one-step undo restores all smart-partitioned items and removes auto-created empty inbox");
+
+        // Preview-first smart partition UI workflow: inspect destinations before any item moves.
+        smartWs.OpenSmartPartitionPreview(display.Id, new(740, 20));
+        var previewInboxPanel = smartWs.Panels.Single(p => p.IsActiveInbox);
+        var previewWindow = new PanelWindow(smartWs, previewInboxPanel, display);
+        try
+        {
+            previewWindow.Show(); await Render();
+            var previewControl = (PanelControl)previewWindow.Content;
+            var previewBar = (FrameworkElement)previewControl.FindName("SmartPreviewBar");
+            var previewBody = (FrameworkElement)previewControl.FindName("SmartPreviewBody");
+            var inboxBar = (FrameworkElement)previewControl.FindName("InboxBar");
+            var itemBody = (FrameworkElement)previewControl.FindName("ItemBody");
+            var preview = smartWs.SmartPartitionPreview!;
+
+            Check(previewBar.Visibility == Visibility.Visible && previewBody.Visibility == Visibility.Visible
+                && inboxBar.Visibility == Visibility.Collapsed && itemBody.Visibility == Visibility.Collapsed,
+                "opening smart partition preview displays SmartPreviewBar and SmartPreviewBody instead of normal inbox list");
+
+            Check(smartWs.Service.OwnerOf("sPc") is null && smartWs.Service.OwnerOf("sBin") is null
+                && smartWs.Service.OwnerOf("sAg") is null && smartWs.Service.OwnerOf("sWx") is null
+                && smartWs.Service.OwnerOf("sDoc") is null && smartWs.Service.OwnerOf("sUnknown") is null,
+                "smart partition preview does not move any desktop icon before confirmation");
+
+            var rowPc = preview.AllRows.Single(r => r.Id == "sPc");
+            var rowAg = preview.AllRows.Single(r => r.Id == "sAg");
+            var rowWx = preview.AllRows.Single(r => r.Id == "sWx");
+            var rowDoc = preview.AllRows.Single(r => r.Id == "sDoc");
+            var rowUnknown = preview.AllRows.Single(r => r.Id == "sUnknown");
+            Check(rowPc.DestinationLabel == "→ 系统" && rowAg.DestinationLabel == "→ 开发"
+                && rowWx.DestinationLabel == "→ 软件" && rowDoc.DestinationLabel == "→ 文件"
+                && rowUnknown.DestinationLabel == "留待整理 ▾",
+                "smart partition preview shows per-item destination pills matching target categories");
+
+            // Filter chip narrows visible preview rows and returns to all cleanly.
+            var devChip = preview.FilterChips.Single(c => c.Label == "→ 开发");
+            devChip.Select.Execute(null);
+            await Render();
+            Check(preview.FilteredRows.Count == 1 && preview.FilteredRows[0].Id == "sAg",
+                "destination filter chip shows only rows assigned to that target category");
+            preview.SelectFilter("all");
+            await Render();
+            Check(preview.FilteredRows.Count == 6,
+                "selecting all filter chip restores the full preview list");
+
+            // System item picker omits Inbox option; normal items allow reassignment and skip.
+            var sysPicker = previewControl.BuildPreviewTargetPicker(rowPc, previewControl);
+            var sysHeaders = sysPicker.Items.OfType<System.Windows.Controls.MenuItem>().Select(m => m.Header.ToString()).ToArray();
+            Check(!sysHeaders.Contains("留在「待整理」") && sysHeaders.Contains("保持原位（本次不移动）"),
+                "system item preview destination picker omits inbox option and allows keeping in place");
+
+            var unknownPicker = previewControl.BuildPreviewTargetPicker(rowUnknown, previewControl);
+            var appOption = unknownPicker.Items.OfType<System.Windows.Controls.MenuItem>().Single(m => m.Header.ToString()!.Contains("软件", StringComparison.Ordinal));
+            appOption.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            preview.SetRowDestination(rowDoc, SmartPreviewDestinationKind.Skip, null);
+            await Render();
+            Check(rowUnknown.DestinationKind == SmartPreviewDestinationKind.Collection && rowUnknown.TargetCollectionId == appId
+                && rowUnknown.DestinationLabel == "→ 软件"
+                && rowDoc.DestinationKind == SmartPreviewDestinationKind.Skip && rowDoc.DestinationLabel == "保持原位 ▾"
+                && preview.ActionableMoveCount == 5 && preview.ConfirmButtonText == "确认划分 (5)"
+                && previewInboxPanel.ItemCount.Contains("原位 1", StringComparison.Ordinal)
+                && !previewInboxPanel.CanOpenSearch,
+                "overriding destinations and skipping items update pills, confirm count, footer summary, and disable search");
+
+            // P2-02: Switching tabs on a different panel must not cancel the active preview.
+            var otherHost = smartWs.Panels[0];
+            var addedOtherCol = smartWs.Service.AddCollection(otherHost.Id, "备用分类").Id;
+            smartWs.RebuildPanels();
+            otherHost.Tabs.Single(t => t.Id == addedOtherCol).Select.Execute(null);
+            await Render();
+            Check(smartWs.HasSmartPartitionPreview && previewBar.Visibility == Visibility.Visible,
+                "switching tabs on another panel keeps the active smart partition preview open");
+            smartWs.Service.DeleteCollection(addedOtherCol);
+            smartWs.RebuildPanels();
+
+            // P1-01: Ctrl+A and Delete during preview must not select or delete hidden inbox items.
+            var source = System.Windows.PresentationSource.FromVisual(previewWindow)!;
+            var ctrlA = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, Environment.TickCount, System.Windows.Input.Key.A)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            previewWindow.RaiseEvent(ctrlA);
+            var delKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, Environment.TickCount, System.Windows.Input.Key.Delete)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            previewWindow.RaiseEvent(delKey);
+            Check(smartWs.Selected().Length == 0 && delKey.Handled,
+                "preview window swallows Delete and avoids selecting hidden items");
+
+            // P2-01: Real Escape event routed through PanelWindow cancels the preview and removes empty temp inbox.
+            var escKey = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, Environment.TickCount, System.Windows.Input.Key.Escape)
+                { RoutedEvent = UIElement.PreviewKeyDownEvent };
+            previewWindow.RaiseEvent(escKey);
+            await Render();
+            Check(escKey.Handled && !smartWs.HasSmartPartitionPreview && smartWs.Service.FindInbox() is null
+                && smartWs.Service.OwnerOf("sPc") is null && smartWs.Service.OwnerOf("sUnknown") is null,
+                "pressing Escape in the partition window cancels smart partition preview and removes auto-created empty inbox");
+
+            // Re-open, apply override + skip, confirm, verify habit learning + undo.
+            smartWs.OpenSmartPartitionPreview(display.Id, new(740, 20));
+            var preview2 = smartWs.SmartPartitionPreview!;
+            var r2Unknown = preview2.AllRows.Single(r => r.Id == "sUnknown");
+            var r2Doc = preview2.AllRows.Single(r => r.Id == "sDoc");
+            preview2.SetRowDestination(r2Unknown, SmartPreviewDestinationKind.Collection, appId);
+            preview2.SetRowDestination(r2Doc, SmartPreviewDestinationKind.Skip, null);
+            var (confirmedAuto, confirmedInbox) = smartWs.ConfirmSmartPartitionPreview();
+            Check(confirmedAuto == 5 && confirmedInbox == 0 && !smartWs.HasSmartPartitionPreview
+                && smartWs.Service.FindInbox() is null
+                && smartWs.Service.OwnerOf("sPc") == sysId
+                && smartWs.Service.OwnerOf("sBin") == sysId
+                && smartWs.Service.OwnerOf("sAg") == devId
+                && smartWs.Service.OwnerOf("sWx") == appId
+                && smartWs.Service.OwnerOf("sUnknown") == appId
+                && smartWs.Service.OwnerOf("sDoc") is null
+                && smartWs.AutoOrganize.Habits.Any(h => h.CollectionId == appId && h.FeatureKey.StartsWith("stem:", StringComparison.Ordinal)),
+                "confirming smart partition preview applies overrides, skips excluded items, learns habits, and removes empty auto-created inbox");
+
+            var undonePreview = smartWs.UndoLastAutoOrganize();
+            Check(undonePreview && smartWs.Service.OwnerOf("sUnknown") is null && smartWs.Service.OwnerOf("sAg") is null && smartWs.Service.OwnerOf("sDoc") is null,
+                "undo after confirming smart partition preview restores all moved items");
+        }
+        finally { previewWindow.CloseForSession(); }
     }
 }

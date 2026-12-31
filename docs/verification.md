@@ -1,3 +1,22 @@
+# 智能划分分区内去向预览（2026-12-31）
+
+将「智能划分」由直接移动图标改为**分区内预览确认制**：点击「待整理」顶栏 `智能划分 (N)`、分区菜单「智能划分桌面」或托盘/快捷菜单「智能划分桌面」后，在「待整理」分区内展开 `SmartPreviewBar` 与 `SmartPreviewBody`（与 `ItemBody` 同级），按目标分区顺序预先展示每一项的预计去向胶囊（`→ 系统 / → 开发 / → 软件 / → 文件`、`留待整理 ▾`、低把握 `猜:某某`）以及顶部去向筛选胶囊；确认前不改动任何桌面图标归属，支持逐行改选目标分类、留在待整理（系统对象除外）或「保持原位」，点击「确认划分 (M)」才批量归入并记住手动改选习惯。
+
+- 经本机 Codex CLI 独立只读审查，发现 1 个 P1、6 个 P2、4 个 P3，已修复全部 P1/P2 及 P3-01/P3-03：
+  - `P1-01`：预览态下窗口级（`PanelWindow` / `SurfaceWindow`）隔离 `Enter / F2 / Delete / Ctrl+A / Ctrl+C / Ctrl+V`，防止快捷键误操作隐藏 `ItemBody` 中的真实文件。
+  - `P2-01`：窗口级优先处理 `Esc` 取消预览并标记 `Handled`。
+  - `P2-02`：仅在当前面板承载预览（`IsSmartPreviewActive`）且切往非待整理标签时取消预览，切换其他分区标签不再误关预览。
+  - `P2-03`：`TryAutoSweep` 在入口与异步读取后均判断 `HasSmartPartitionPreview`，预览期间暂停定时自动收拢。
+  - `P2-04`：`WorkspaceViewModel.Dispose()` 最终保存前清理未确认直接退出残留的临时空待整理面板。
+  - `P2-05`：`PanelDropFeedback` 与 `PanelControl.OnDrop` 在预览正文区统一拒绝普通文件拖放，避免预览期误改归属或创建快捷方式。
+  - `P2-06`：筛选胶囊栏加 `ScrollViewer (MaxHeight=56)` 保护 `260×200` 窄面板列表空间，限制低把握提示文案与按钮文字最大宽度并省略号裁剪。
+  - `P3-01` / `P3-03`：订阅预览 `FooterSummaryText` 实时同步底部 `ItemCount`；预览期间禁用搜索按钮并在点击时守卫。
+- 构建与回归：Release `scripts/build.ps1`（0 警告、0 错误）与 Debug `scripts/test.ps1 -UI`（exit 0、0 警告，全部单元/原生/隔离 UI 回归含预览、筛选、改选、跳过、取消清理、确认学习习惯、撤销、`Delete` 拦截、`Esc` 取消、跨面板切标签保活、底栏实时同步与禁用搜索用例全绿，未切换用户输入桌面）。
+- 双机同步结果（`Organizer.dll` SHA-256 `EE29E04F8A5172F92569782E33AEECC28C34BEBA9EA340EBA8703429421C7E2B`、`Organizer.Core.dll` SHA-256 `A5357EA1AEB8CA3D0DEDA3F5EAEAF9DAC27463174E411092C541BC00BE4881A3`）：
+  - 二号机（独立包）：`Organizer` PID `44320`、`Organizer.Recovery` PID `12088`、`explorer` PID `13880` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`（2 分区 5 分类完整保留），无 `organizer.log` 错误。
+  - 初号机（轻量包 7 文件完整同步）：`Organizer` PID `46128`、`Organizer.Recovery` PID `31072`、`explorer` PID `13660` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`（3 分区 8 分类完整保留），`organizer.log` 无新增错误；临时私密 Gist 已删除并核实不存在。
+- 未覆盖范围：暂未专项优化 P3-02（大量冷缓存图标确认交接时改为可见行按需租约并延迟释放以规避潜在闪烁）与 P3-04（撤销时精确还原待整理内部原行序）；尚未在 `260×200` 及 125%/150% 非整数缩放实机肉眼验收长分类名换行效果。
+
 # 分区智能划分与两级置信度归类（2026-12-30）
 
 新增一键「智能划分」能力，支持按语义角色（`系统 / 开发 / 软件 / 文件`）将桌面散落项与「待整理」内项目做两级置信度分流：高把握项直分正式分区（如 `此电脑 / 回收站 / 电脑管家` → 系统，`Antigravity / VS Code / Docker / Claude / 微信开发者工具` → 开发，`微信 / Chrome / 腾讯会议` → 软件，唯一文档分类下的办公文档与图片 → 文件），拿不准项（陌生快捷方式、普通文件夹、压缩包、竞争文档）放入「待整理」交用户决定并记录归一化词干习惯（`stem:*`），跳过 `~$*`、`desktop.ini`、`.DS_Store`。

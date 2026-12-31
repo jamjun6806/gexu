@@ -68,7 +68,12 @@ public sealed class PanelViewModel : ObservableObject
     public bool Locked => Model.Locked;
     public bool IsList => Model.View == ItemView.List;
     public bool IsActiveInbox => Active.IsInbox;
+    public bool IsSmartPreviewActive => IsActiveInbox && _owner.HasSmartPartitionPreview;
+    public bool CanOpenSearch => !IsSmartPreviewActive;
+    public SmartPartitionPreviewViewModel? SmartPreview => IsActiveInbox ? _owner.SmartPartitionPreview : null;
     public bool ShowInboxRowActions => IsActiveInbox && IsList;
+    public string SmartPartitionButtonText => _owner.EligibleSmartPartitionCount > 0 ? $"智能划分 ({_owner.EligibleSmartPartitionCount})" : "智能划分";
+    public string SmartPartitionTooltip => _owner.SmartPartitionTooltip;
     public int EligibleSweepCount => _owner.EligibleManualSweepCount;
     public string SweepButtonText => EligibleSweepCount > 0 ? $"收拢散落 ({EligibleSweepCount})" : "收拢散落";
     public int SuggestedItemCount => IsActiveInbox ? Active.ItemIds.Count(id => _owner.FindItem(id) is { Missing: false, HasSuggestion: true }) : 0;
@@ -104,6 +109,7 @@ public sealed class PanelViewModel : ObservableObject
     {
         get
         {
+            if (IsSmartPreviewActive && SmartPreview is { } preview) return preview.FooterSummaryText;
             if (HasSearch) return $"匹配 {Rows.Sum(row => row.Items.Count)} / {AvailableItemCount} 个项目";
             if (IsActiveInbox)
             {
@@ -116,7 +122,12 @@ public sealed class PanelViewModel : ObservableObject
     internal void NotifyInboxState()
     {
         Notify(nameof(IsActiveInbox));
+        Notify(nameof(IsSmartPreviewActive));
+        Notify(nameof(CanOpenSearch));
+        Notify(nameof(SmartPreview));
         Notify(nameof(ShowInboxRowActions));
+        Notify(nameof(SmartPartitionButtonText));
+        Notify(nameof(SmartPartitionTooltip));
         Notify(nameof(EligibleSweepCount));
         Notify(nameof(SweepButtonText));
         Notify(nameof(SuggestedItemCount));
@@ -151,10 +162,13 @@ public sealed class PanelViewModel : ObservableObject
                 Tabs.Add(new(_owner.Service.GetCollection(id), () =>
                 {
                     if (HasSearch) _owner.ClearSelection();
+                    var leavingInbox = IsSmartPreviewActive && !_owner.IsOpeningSmartPreview
+                        && _owner.Service.FindInbox()?.Id != id;
                     _dragPreviewCollection = null;
                     Model.ActiveCollectionId = id;
                     RefreshActiveCollection();
-                    NotifyInboxState();
+                    if (leavingInbox) _owner.CancelSmartPartitionPreview();
+                    else NotifyInboxState();
                     _owner.Changed();
                 }));
         }

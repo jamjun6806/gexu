@@ -378,6 +378,20 @@ public sealed partial class PanelWindow : ItemWindow
         { control.EndMarquee(false); args.Handled = true; return; }
         if (args.Key == Key.F2 && args.OriginalSource is FrameworkElement { DataContext: TabViewModel }) return;
         if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || (args.Key == Key.Escape && Panel.IsSearchOpen)) return;
+        if (Panel.IsSmartPreviewActive)
+        {
+            if (args.Key == Key.Escape)
+            {
+                Workspace.CancelSmartPartitionPreview();
+                args.Handled = true;
+            }
+            else if (args.Key is Key.Enter or Key.F2 or Key.Delete
+                || (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && args.Key is Key.A or Key.C or Key.V))
+            {
+                args.Handled = true;
+            }
+            return;
+        }
         try
         {
             var selected = Workspace.Selected();

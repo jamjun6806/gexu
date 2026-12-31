@@ -38,12 +38,15 @@ public partial class PanelControl
 
         var formats = _hoverFormats;
         var accepted = FileDropEffect(formats, allowed);
+        var hoverTabId = FindTab(source)?.Id;
+        var blockedByPreview = Panel.IsSmartPreviewActive && formats.IsFileDrag && (hoverTabId is null || hoverTabId == Panel.Active.Id);
+        if (blockedByPreview) accepted = DragDropEffects.None;
         var acceptsFile = formats.IsFileDrag && accepted != DragDropEffects.None;
         var acceptsMerge = formats.Tab && accepted == DragDropEffects.Move && !Panel.Locked
             && WorkspaceViewModel.IsTitleMergeArea(Panel.Width, new(point.X, point.Y));
         Panel.IsMergeTarget = acceptsMerge;
-        UpdateDragTabHover(acceptsFile, acceptsFile ? FindTab(source)?.Id : null);
-        ShowInsertion(acceptsFile ? FindInsertion(point, source) : null);
+        UpdateDragTabHover(acceptsFile, acceptsFile ? hoverTabId : null);
+        ShowInsertion(acceptsFile && !Panel.IsSmartPreviewActive ? FindInsertion(point, source) : null);
 
         if (formats.Tab && !acceptsMerge) accepted = DragDropEffects.None;
         var state = (allowed, accepted, formats);
@@ -54,7 +57,8 @@ public partial class PanelControl
         }
 
         WatchDragFeedback();
-        workspace.Status = accepted == DragDropEffects.None ? "此项目不支持放入分区"
+        workspace.Status = blockedByPreview ? "智能划分预览中，请先确认或取消后再拖入文件"
+            : accepted == DragDropEffects.None ? "此项目不支持放入分区"
             : formats.Tab ? "合并分类标签"
             : formats.Internal || accepted == DragDropEffects.Move ? "加入分类 · 文件位置不变"
             : "创建桌面快捷方式 · 源文件不动";

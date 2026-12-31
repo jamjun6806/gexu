@@ -111,7 +111,10 @@ public partial class App : Application
     private void SmartPartition()
     {
         if (_workspace is null || _session?.Active != true) return;
-        _workspace.SmartPartitionDesktop();
+        var point = DesktopDropLocation.ReadIfDesktop();
+        var display = point is null ? null : _workspace.Displays.FirstOrDefault(d => d.Bounds.Contains((int)point.X, (int)point.Y));
+        _workspace.OpenSmartPartitionPreview(display?.Id, point is not null && display is not null
+            ? new((point.X - display.WorkingArea.X) / display.Scale, (point.Y - display.WorkingArea.Y) / display.Scale) : null);
     }
     private void OpenInbox()
     {

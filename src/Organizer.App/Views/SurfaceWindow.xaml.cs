@@ -174,6 +174,20 @@ public partial class SurfaceWindow : ItemWindow, System.ComponentModel.INotifyPr
         { control.EndMarquee(false); e.Handled = true; return; }
         if (e.Key == Key.F2 && e.OriginalSource is FrameworkElement { DataContext: TabViewModel }) return;
         if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase || (e.Key == Key.Escape && ActivePanel is { IsSearchOpen: true })) return;
+        if (ActivePanel is { IsSmartPreviewActive: true })
+        {
+            if (e.Key == Key.Escape)
+            {
+                Workspace.CancelSmartPartitionPreview();
+                e.Handled = true;
+            }
+            else if (e.Key is Key.Enter or Key.F2 or Key.Delete
+                || (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.A or Key.C or Key.V))
+            {
+                e.Handled = true;
+            }
+            return;
+        }
         try
         {
             var selected = Workspace.Selected();

@@ -17,6 +17,9 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     private const int MaxUndoEntries = 10;
     private bool _checkingRecycle, _recycleRefreshPending, _autoSweepRunning, _refreshingSuggestions;
     private int _catalogFailures, _eligibleSweepCount, _eligibleSmartPartitionCount;
+    private string _smartPartitionTooltip = "点击预先查看每个图标去向，确认后再归入分区";
+    private SmartPartitionPreviewViewModel? _smartPartitionPreview;
+    private bool _openingSmartPreview;
     private readonly Dictionary<string, ItemViewModel> _items = new(StringComparer.Ordinal);
     private bool _disposed;
     private int _layoutInteractions;
@@ -57,6 +60,9 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     public string UndoHint => _undoStack.Count > 0 ? "撤销：" + _undoStack.Peek().Description : "暂无可撤销操作";
     public int EligibleManualSweepCount => _eligibleSweepCount;
     public int EligibleSmartPartitionCount => _eligibleSmartPartitionCount;
+    public string SmartPartitionTooltip => _smartPartitionTooltip;
+    public SmartPartitionPreviewViewModel? SmartPartitionPreview => _smartPartitionPreview;
+    public bool HasSmartPartitionPreview => _smartPartitionPreview is not null;
     public IReadOnlyList<(Guid CollectionId, string DisplayName, string CollectionName)> TargetCollections
     {
         get
@@ -117,7 +123,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     }
     private async void TryAutoSweep()
     {
-        if (_disposed || _autoSweepRunning || !_catalogLoaded || IsLayoutInteracting || IsSelectionInteraction) return;
+        if (_disposed || _autoSweepRunning || !_catalogLoaded || IsLayoutInteracting || IsSelectionInteraction || HasSmartPartitionPreview) return;
         var settings = Service.State.AutoOrganize;
         if (!settings.Enabled || Service.FindInbox() is null) return;
         var now = DateTimeOffset.UtcNow;
@@ -148,7 +154,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
                     return map;
                 });
             }
-            if (_disposed || IsLayoutInteracting || IsSelectionInteraction) return;
+            if (_disposed || IsLayoutInteracting || IsSelectionInteraction || HasSmartPartitionPreview) return;
             var inbox = Service.FindInbox();
             if (inbox is null || !Service.State.AutoOrganize.Enabled) return;
             var checkTime = DateTimeOffset.UtcNow;
@@ -291,6 +297,186 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         }
 
         return (autoAssignedCount, movedToInboxCount);
+    }
+    internal bool IsOpeningSmartPreview => _openingSmartPreview;
+    public void OpenSmartPartitionPreview(string? monitorId = null, PointD? position = null)
+    {
+        _openingSmartPreview = true;
+        try
+        {
+            var existingInbox = Service.FindInbox();
+            Guid? autoCreatedInboxId = null;
+            if (existingInbox is null)
+            {
+                EnsureInboxPanel(monitorId, position);
+                existingInbox = Service.FindInbox()!;
+                autoCreatedInboxId = existingInbox.Id;
+            }
+            else
+            {
+                var host = Panels.FirstOrDefault(p => p.Model.CollectionIds.Contains(existingInbox.Id));
+                if (host is not null)
+                {
+                    if (host.IsCollapsed)
+                    {
+                        var display = ResolveDisplay(host.Model.MonitorId);
+                        host.ToggleCollapsed(display.Logical.WorkArea.Width, display.Logical.WorkArea.Height);
+                    }
+                    if (host.Active.Id != existingInbox.Id)
+                        host.Tabs.FirstOrDefault(t => t.Id == existingInbox.Id)?.Select.Execute(null);
+                }
+            }
+
+            if (_smartPartitionPreview is null)
+            {
+                _smartPartitionPreview = new SmartPartitionPreviewViewModel(this, autoCreatedInboxId);
+                _smartPartitionPreview.PropertyChanged += OnSmartPreviewPropertyChanged;
+            }
+            else
+            {
+                if (autoCreatedInboxId.HasValue)
+                    _smartPartitionPreview.AutoCreatedInboxCollectionId = autoCreatedInboxId;
+                _smartPartitionPreview.RebuildFromWorkspace();
+            }
+
+            ClearSelection();
+            var previewHost = Panels.FirstOrDefault(p => p.IsActiveInbox);
+            if (previewHost is { IsSearchOpen: true }) previewHost.CloseSearch();
+            foreach (var panel in Panels) panel.NotifyInboxState();
+            Status = _smartPartitionPreview.TotalCount > 0
+                ? $"已打开智能划分预览（共 {_smartPartitionPreview.TotalCount} 项），确认后再归入分区"
+                : _smartPartitionPreview.EmptyTitle;
+        }
+        finally { _openingSmartPreview = false; }
+    }
+    private void OnSmartPreviewPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SmartPartitionPreviewViewModel.FooterSummaryText))
+        {
+            foreach (var panel in Panels)
+                if (panel.IsSmartPreviewActive) panel.Notify(nameof(panel.ItemCount));
+        }
+    }
+    private void DetachSmartPreview(SmartPartitionPreviewViewModel preview)
+    {
+        preview.PropertyChanged -= OnSmartPreviewPropertyChanged;
+        preview.ReleaseAllIcons();
+    }
+    public void CancelSmartPartitionPreview()
+    {
+        var preview = _smartPartitionPreview;
+        if (preview is null) return;
+        _smartPartitionPreview = null;
+        DetachSmartPreview(preview);
+
+        var deletedEmptyInbox = TryRemoveAutoCreatedEmptyInbox(preview.AutoCreatedInboxCollectionId);
+        if (deletedEmptyInbox)
+        {
+            SyncPanels(notifyGeometry: false);
+            Changed();
+        }
+        else
+        {
+            foreach (var panel in Panels) panel.NotifyInboxState();
+        }
+        Status = "已取消智能划分，未改动任何图标";
+    }
+    public (int AutoAssignedCount, int InboxCount) ConfirmSmartPartitionPreview()
+    {
+        var preview = _smartPartitionPreview;
+        if (preview is null) return (0, 0);
+        if (!preview.HasTargetCollections)
+        {
+            CancelSmartPartitionPreview();
+            return (0, 0);
+        }
+
+        var nonInboxCollections = Service.State.Collections.Where(c => !c.IsInbox).ToDictionary(c => c.Id);
+        var inbox = Service.FindInbox();
+        var undoItems = new List<AutoOrganizeUndoItem>(preview.AllRows.Count);
+        var assignedByCollection = new Dictionary<Guid, int>();
+        var movedToCollection = 0;
+        var movedToInbox = 0;
+
+        foreach (var row in preview.AllRows)
+        {
+            if (row.Item.Missing) continue;
+            Guid? targetId = row.DestinationKind switch
+            {
+                SmartPreviewDestinationKind.Collection when row.TargetCollectionId is { } cid && nonInboxCollections.ContainsKey(cid) => cid,
+                SmartPreviewDestinationKind.Inbox when !row.IsSystemOrUserProfile => inbox?.Id,
+                _ => null
+            };
+            if (targetId is null) continue;
+            var previousOwner = Service.OwnerOf(row.Item.Id);
+            if (previousOwner == targetId) continue;
+
+            row.Item.IsSelected = false;
+            if (row.IsUserOverridden && row.DestinationKind == SmartPreviewDestinationKind.Collection && !row.IsSystemOrUserProfile)
+            {
+                var rejected = row.InitialSuggestion?.CollectionId;
+                AutoOrganizeEngine.RecordFeedback(Service.State, row.Item.Item, targetId.Value, rejected == targetId ? null : rejected);
+            }
+            undoItems.Add(new AutoOrganizeUndoItem(row.Item.Id, previousOwner, targetId));
+            Service.Assign([row.Item.Id], targetId);
+
+            if (inbox is not null && targetId == inbox.Id)
+            {
+                movedToInbox++;
+            }
+            else
+            {
+                movedToCollection++;
+                assignedByCollection[targetId.Value] = assignedByCollection.GetValueOrDefault(targetId.Value) + 1;
+            }
+        }
+
+        Guid? keptCreatedInboxId = null;
+        if (preview.AutoCreatedInboxCollectionId is { } createdId)
+        {
+            if (!TryRemoveAutoCreatedEmptyInbox(createdId))
+                keptCreatedInboxId = createdId;
+        }
+
+        _smartPartitionPreview = null;
+        if (undoItems.Count > 0)
+            PushUndo(new($"智能划分 {undoItems.Count} 个项目", undoItems, CreatedInboxCollectionId: keptCreatedInboxId));
+
+        // Sync panels before releasing preview icon leases so icons that moved into visible rows stay warm without flickering.
+        SyncPanels(notifyGeometry: false);
+        DetachSmartPreview(preview);
+        if (undoItems.Count > 0 || keptCreatedInboxId is null && preview.AutoCreatedInboxCollectionId.HasValue)
+            Changed();
+
+        if (undoItems.Count > 0)
+        {
+            var parts = new List<string>(2);
+            if (movedToCollection > 0)
+            {
+                var breakdown = string.Join("、", assignedByCollection
+                    .OrderByDescending(p => p.Value)
+                    .Select(p => $"{nonInboxCollections[p.Key].Name} {p.Value}"));
+                parts.Add($"归入 {movedToCollection} 项（{breakdown}）");
+            }
+            if (movedToInbox > 0 && inbox is not null)
+                parts.Add($"{movedToInbox} 项留入「{inbox.Name}」");
+            Status = "智能划分完成：" + string.Join("，", parts);
+        }
+        else
+        {
+            Status = "未移动任何项目";
+        }
+        return (movedToCollection, movedToInbox);
+    }
+    private bool TryRemoveAutoCreatedEmptyInbox(Guid? createdInboxId)
+    {
+        if (createdInboxId is not { } id) return false;
+        var createdInbox = Service.State.Collections.FirstOrDefault(c => c.Id == id && c.IsInbox);
+        if (createdInbox is null || createdInbox.ItemIds.Count > 0) return false;
+        var hostPanel = Service.State.Panels.FirstOrDefault(p => p.CollectionIds.Contains(id));
+        if (hostPanel is null || hostPanel.CollectionIds.Count != 1) return false;
+        Service.DeleteCollection(id);
+        return true;
     }
     private int CommitSweep(Collection inbox, IReadOnlyList<DesktopItem> candidates, DateTimeOffset now, bool manual)
     {
@@ -495,11 +681,8 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
 
             var catalog = _items.Values.Where(i => !i.Missing).ToDictionary(i => i.Id, i => i.Item, StringComparer.Ordinal);
             var index = AutoOrganizeEngine.BuildIndex(Service.State, catalog);
-            var hasSystemTarget = AutoOrganizeEngine.Suggest(new("sys:probe", "::{645FF040-5081-101B-9F08-00AA002F954E}", "回收站", ItemKind.System), index) is not null;
             var inbox = Service.FindInbox();
-            var smartCount = _eligibleSweepCount;
-            if (hasSystemTarget)
-                smartCount += _items.Values.Count(i => !i.Missing && AutoOrganizeEngine.IsSystemOrUserProfile(i.Item) && !owned.Contains(i.Id) && !ignored.Contains(i.Id));
+            var inboxIds = inbox is not null ? inbox.ItemIds.ToHashSet(StringComparer.Ordinal) : [];
             if (inbox is not null)
             {
                 foreach (var id in inbox.ItemIds)
@@ -508,11 +691,61 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
                     {
                         var suggestion = AutoOrganizeEngine.Suggest(item.Item, index);
                         item.SetSuggestion(suggestion);
-                        if (suggestion is { IsHighConfidence: true }) smartCount++;
                     }
                 }
             }
-            _eligibleSmartPartitionCount = smartCount;
+
+            var plan = AutoOrganizeEngine.PlanSmartPartition(Service.State, catalog, index, includeInboxItems: true, includeSystemItems: true);
+            var targets = TargetCollections;
+            var targetNames = targets.ToDictionary(t => t.CollectionId, t => t.DisplayName);
+            var countsByTarget = new Dictionary<Guid, int>();
+            var toInboxCount = 0;
+            var actionableSmart = 0;
+            foreach (var move in plan)
+            {
+                if (move.AutoAssigned && move.TargetCollectionId is { } tid)
+                {
+                    actionableSmart++;
+                    countsByTarget[tid] = countsByTarget.GetValueOrDefault(tid) + 1;
+                }
+                else
+                {
+                    toInboxCount++;
+                    if (!inboxIds.Contains(move.Item.Id)) actionableSmart++;
+                }
+            }
+            _eligibleSmartPartitionCount = actionableSmart;
+            if (targets.Count == 0)
+            {
+                _smartPartitionTooltip = "请先创建目标分区（如系统、开发、软件、文件）后再预览智能划分";
+            }
+            else if (plan.Count == 0)
+            {
+                _smartPartitionTooltip = "桌面和待整理中的项目均已按分区归类";
+            }
+            else
+            {
+                var summaryParts = targets
+                    .Select(t => (Name: targetNames[t.CollectionId], Count: countsByTarget.GetValueOrDefault(t.CollectionId)))
+                    .Where(x => x.Count > 0)
+                    .Select(x => $"{x.Name} {x.Count}")
+                    .ToList();
+                if (toInboxCount > 0) summaryParts.Add($"待整理 {toInboxCount}");
+                _smartPartitionTooltip = $"点击预先查看每个图标去向（预计：{string.Join(" · ", summaryParts)}），确认后再归入分区";
+            }
+            if (_smartPartitionPreview is not null)
+            {
+                if (inbox is null)
+                {
+                    var stale = _smartPartitionPreview;
+                    _smartPartitionPreview = null;
+                    DetachSmartPreview(stale);
+                }
+                else
+                {
+                    _smartPartitionPreview.RebuildFromWorkspace();
+                }
+            }
             foreach (var panel in Panels) panel.NotifyInboxState();
         }
         finally { _refreshingSuggestions = false; }
@@ -744,5 +977,17 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         catch (Exception e) { Report(e); }
     }
     public void Report(Exception e) { Status = e.Message; ErrorDetail?.Invoke(e); Error?.Invoke(e.Message); }
-    public void Dispose() { _disposed = true; _save.Stop(); _catalogRetry.Stop(); _autoSweepTimer.Stop(); Save(); }
+    public void Dispose()
+    {
+        _disposed = true;
+        _save.Stop(); _catalogRetry.Stop(); _autoSweepTimer.Stop();
+        if (_smartPartitionPreview is not null)
+        {
+            var preview = _smartPartitionPreview;
+            _smartPartitionPreview = null;
+            DetachSmartPreview(preview);
+            TryRemoveAutoCreatedEmptyInbox(preview.AutoCreatedInboxCollectionId);
+        }
+        Save();
+    }
 }

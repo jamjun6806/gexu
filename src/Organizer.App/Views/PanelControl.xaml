@@ -77,7 +77,7 @@
         </ScrollViewer>
         <TextBox x:Name="TitleEditor" Grid.Column="1" Visibility="Collapsed" VerticalAlignment="Center" Margin="8,0,4,0" FontSize="14" Padding="2" Background="#E0303030" Foreground="White" PreviewKeyDown="OnTitleKey" LostKeyboardFocus="OnTitleLostFocus" />
         <StackPanel x:Name="HeaderActions" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
-          <Button x:Name="SearchButton" Width="26" Height="24" Padding="0" Background="Transparent" Click="OnSearch" ToolTip="搜索当前分类" AutomationProperties.Name="搜索当前分类">
+          <Button x:Name="SearchButton" Width="26" Height="24" Padding="0" Background="Transparent" IsEnabled="{Binding CanOpenSearch}" Click="OnSearch" ToolTip="搜索当前分类" AutomationProperties.Name="搜索当前分类">
             <Path Data="M 10,1 A 7,7 0 1 1 9.99,1 M 15,14 L 21,20" Stroke="#E0FFFFFF" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform" Width="16" Height="16" />
           </Button>
           <Button x:Name="SettingsButton" Width="30" Padding="0" Background="Transparent" Click="OnMenu" ToolTip="分区设置" AutomationProperties.Name="分区设置">
@@ -94,6 +94,7 @@
                 <MultiDataTrigger.Conditions>
                   <Condition Binding="{Binding IsActiveInbox}" Value="True" />
                   <Condition Binding="{Binding IsCollapsed}" Value="False" />
+                  <Condition Binding="{Binding IsSmartPreviewActive}" Value="False" />
                 </MultiDataTrigger.Conditions>
                 <Setter Property="Visibility" Value="Visible" />
               </MultiDataTrigger>
@@ -101,7 +102,7 @@
           </Style>
         </Border.Style>
         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Button x:Name="SmartPartitionButton" Content="智能划分" Height="24" Padding="8,0" Margin="0,1,4,1" FontSize="11" Foreground="#F5F5F5" Background="#553E9BFF" Cursor="Hand" Click="OnSmartPartition" ToolTip="高把握项目直分入系统/开发/软件/文件等分区，拿不准的留在待整理交给你决定" />
+          <Button x:Name="SmartPartitionButton" Content="{Binding SmartPartitionButtonText}" Height="24" Padding="8,0" Margin="0,1,4,1" FontSize="11" Foreground="#F5F5F5" Background="#553E9BFF" Cursor="Hand" Click="OnSmartPartition" ToolTip="{Binding SmartPartitionTooltip}" />
           <Button x:Name="SweepButton" Content="{Binding SweepButtonText}" Height="24" Padding="7,0" Margin="0,1,4,1" FontSize="11" Foreground="#F5F5F5" Background="#2CFFFFFF" Cursor="Hand" Click="OnSweepDesktop" ToolTip="将桌面散落的未分组文件收进待整理（跳过系统图标）" />
           <Button x:Name="AcceptAllButton" Content="{Binding AcceptAllButtonText}" IsEnabled="{Binding CanAcceptAllSuggestions}" Height="24" Padding="7,0" Margin="0,1,4,1" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" Click="OnAcceptAllSuggestions" ToolTip="把所有带推荐分类的文件一次性分入对应分区（不移动真实文件）">
             <Button.Style>
@@ -126,8 +127,89 @@
           <Button x:Name="ScheduleButton" Content="{Binding ScheduleSummary}" Height="24" Padding="6,0" Margin="0,1,0,1" FontSize="11" Foreground="#D8FFFFFF" Background="#24FFFFFF" Cursor="Hand" Click="OnScheduleMenu" ToolTip="配置定时自动收拢策略" />
         </WrapPanel>
       </Border>
+      <Border x:Name="SmartPreviewBar" Grid.Row="1" Margin="10,2,10,4" Padding="6,5" Background="#46202836" BorderBrush="#4879C0FF" BorderThickness="1" CornerRadius="6">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsActiveInbox}" Value="True" />
+                  <Condition Binding="{Binding IsCollapsed}" Value="False" />
+                  <Condition Binding="{Binding IsSmartPreviewActive}" Value="True" />
+                </MultiDataTrigger.Conditions>
+                <Setter Property="Visibility" Value="Visible" />
+              </MultiDataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
+        <StackPanel>
+          <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="智能划分预览" FontSize="11.5" FontWeight="SemiBold" Foreground="#A9D4FF" VerticalAlignment="Center" Margin="2,1,6,1" />
+            <TextBlock Text="{Binding SmartPreview.HeaderSummaryText}" FontSize="10.5" Foreground="#C8FFFFFF" VerticalAlignment="Center" Margin="0,1,8,1" />
+            <Button x:Name="ConfirmSmartPreviewButton" Content="{Binding SmartPreview.ConfirmButtonText}" IsEnabled="{Binding SmartPreview.CanConfirm}" Height="24" Padding="9,0" Margin="0,1,4,1" FontSize="11" Foreground="#FFFFFF" Cursor="Hand" Click="OnConfirmSmartPreview" ToolTip="按下方预览的去向批量归入各分区（不移动真实文件）">
+              <Button.Style>
+                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                  <Setter Property="Background" Value="#663E9BFF" />
+                  <Style.Triggers>
+                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="#24FFFFFF" /><Setter Property="Opacity" Value="0.5" /></Trigger>
+                  </Style.Triggers>
+                </Style>
+              </Button.Style>
+            </Button>
+            <Button x:Name="CancelSmartPreviewButton" Content="取消" Height="24" Padding="8,0" Margin="0,1,0,1" FontSize="11" Foreground="#E6FFFFFF" Background="#28FFFFFF" Cursor="Hand" Click="OnCancelSmartPreview" ToolTip="退出预览，不改动任何图标 (Esc)" />
+          </WrapPanel>
+          <ScrollViewer MaxHeight="56" Margin="0,4,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="SmartPreviewFilterBar" ItemsSource="{Binding SmartPreview.FilterChips}">
+              <ItemsControl.Style>
+                <Style TargetType="ItemsControl">
+                  <Setter Property="Visibility" Value="Visible" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding SmartPreview.IsEmpty}" Value="True">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ItemsControl.Style>
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Content="{Binding DisplayText}" Command="{Binding Select}" Height="21" Padding="7,0" Margin="0,1,4,1" FontSize="10.5" Cursor="Hand">
+                    <Button.Template>
+                      <ControlTemplate TargetType="Button">
+                        <Border x:Name="Chip" CornerRadius="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                          <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chip" Property="Opacity" Value="0.88" /></Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Button.Template>
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Foreground" Value="#D6DCE8" />
+                        <Setter Property="Background" Value="#20FFFFFF" />
+                        <Setter Property="BorderBrush" Value="#28FFFFFF" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                            <Setter Property="Foreground" Value="#FFFFFF" />
+                            <Setter Property="Background" Value="#5C3E9BFF" />
+                            <Setter Property="BorderBrush" Value="#9979C0FF" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </StackPanel>
+      </Border>
       <Border x:Name="SearchBar" Grid.Row="2" Margin="12,2,12,6" Background="#50303030" BorderBrush="#30FFFFFF" BorderThickness="1" CornerRadius="5">
-        <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsSearchOpen}" Value="True" /><Condition Binding="{Binding IsCollapsed}" Value="False" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style>
+        <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding IsSearchOpen}" Value="True" /><Condition Binding="{Binding IsCollapsed}" Value="False" /><Condition Binding="{Binding IsSmartPreviewActive}" Value="False" /></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible" /></MultiDataTrigger></Style.Triggers></Style></Border.Style>
         <Grid>
           <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="28" /></Grid.ColumnDefinitions>
           <TextBox x:Name="SearchEditor" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Background="Transparent" BorderThickness="0" Padding="8,5" FontSize="12" VerticalContentAlignment="Center" AutomationProperties.Name="搜索当前分类的项目名称" />
@@ -137,7 +219,16 @@
           </Button>
         </Grid>
       </Border>
-      <Grid x:Name="ItemBody" Grid.Row="3" Margin="8,4,5,0" Background="Transparent" ClipToBounds="True" Style="{StaticResource ExpandedOnly}" PreviewMouseLeftButtonDown="OnMarqueeDown" PreviewMouseMove="OnMarqueeMove" PreviewMouseLeftButtonUp="OnMarqueeUp" LostMouseCapture="OnMarqueeCaptureLost">
+      <Grid x:Name="ItemBody" Grid.Row="3" Margin="8,4,5,0" Background="Transparent" ClipToBounds="True" PreviewMouseLeftButtonDown="OnMarqueeDown" PreviewMouseMove="OnMarqueeMove" PreviewMouseLeftButtonUp="OnMarqueeUp" LostMouseCapture="OnMarqueeCaptureLost">
+        <Grid.Style>
+          <Style TargetType="Grid" BasedOn="{StaticResource ExpandedOnly}">
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding IsSmartPreviewActive}" Value="True">
+                <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Grid.Style>
         <ListBox ItemsSource="{Binding DisplayRows}" Margin="10,0,0,0" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" Focusable="False">
           <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Focusable" Value="False" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
           <ListBox.Style>
@@ -159,6 +250,143 @@
         <TextBlock x:Name="NoSearchResults" Text="没有匹配的项目" Foreground="#B8B8B8" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding HasNoSearchResults}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
         <Border Width="10" HorizontalAlignment="Left" Background="Transparent" Cursor="Cross" ToolTip="从这里或文件名右侧空白处拖动框选" />
         <Canvas IsHitTestVisible="False" ClipToBounds="True"><Border x:Name="MarqueeBox" Visibility="Collapsed" Background="#303E9BFF" BorderBrush="#DD8EC9FF" BorderThickness="1" /></Canvas>
+      </Grid>
+      <Grid x:Name="SmartPreviewBody" Grid.Row="3" Margin="8,4,5,0" Background="Transparent" ClipToBounds="True">
+        <Grid.Style>
+          <Style TargetType="Grid">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsActiveInbox}" Value="True" />
+                  <Condition Binding="{Binding IsCollapsed}" Value="False" />
+                  <Condition Binding="{Binding IsSmartPreviewActive}" Value="True" />
+                </MultiDataTrigger.Conditions>
+                <Setter Property="Visibility" Value="Visible" />
+              </MultiDataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Grid.Style>
+        <ListBox x:Name="SmartPreviewList" ItemsSource="{Binding SmartPreview.FilteredRows}" Margin="6,0,2,0" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" Focusable="False">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="Margin" Value="0" />
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+              <Setter Property="Focusable" Value="False" />
+              <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate></Setter.Value></Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Border Margin="1,1,1,1" Padding="6,4" CornerRadius="6" BorderThickness="1" ToolTip="{Binding RowTooltip}">
+                <Border.Style>
+                  <Style TargetType="Border">
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderBrush" Value="Transparent" />
+                    <Style.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1EFFFFFF" /></Trigger>
+                      <DataTrigger Binding="{Binding IsSkipped}" Value="True"><Setter Property="Opacity" Value="0.62" /></DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <Path Data="M 4,1 L 14,1 20,7 20,25 4,25 Z M 14,1 L 14,7 20,7" Stroke="#B8B8B8" StrokeThickness="1.2" Width="18" Height="20" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path.Style>
+                      <Style TargetType="Path">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Item.Icon}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Path.Style>
+                  </Path>
+                  <Image Width="{Binding DataContext.IconSize, RelativeSource={RelativeSource AncestorType=local:PanelControl}}" Height="{Binding DataContext.IconSize, RelativeSource={RelativeSource AncestorType=local:PanelControl}}" Source="{Binding Item.Icon}" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="White" FontSize="{Binding DataContext.FontSize, RelativeSource={RelativeSource AncestorType=local:PanelControl}}" Margin="8,0,6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding LowConfidenceGuessText}" Foreground="#A6FFFFFF" FontSize="10" Margin="0,0,5,0" MaxWidth="64" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Visibility" Value="Collapsed" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasLowConfidenceGuess}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                    <Button x:Name="PreviewDestButton" Height="22" Padding="7,0" Margin="0,0,2,0" FontSize="11" Foreground="#F5F5F5" Cursor="Hand" Click="OnPreviewRowDestClick" ToolTip="{Binding RowTooltip}" AutomationProperties.Name="{Binding DestinationLabel}">
+                      <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                          <Border x:Name="Pill" CornerRadius="4" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                            <TextBlock Text="{Binding DestinationLabel}" MaxWidth="84" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}" />
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="#704FA6FF" /></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Button.Template>
+                      <Button.Style>
+                        <Style TargetType="Button">
+                          <Setter Property="Background" Value="#2AFFFFFF" />
+                          <Setter Property="BorderBrush" Value="#38FFFFFF" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTargetingCollection}" Value="True">
+                              <Setter Property="Background" Value="#4D3E9BFF" />
+                              <Setter Property="BorderBrush" Value="#8079C0FF" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsSkipped}" Value="True">
+                              <Setter Property="Background" Value="#1AFFFFFF" />
+                              <Setter Property="BorderBrush" Value="#24FFFFFF" />
+                              <Setter Property="Foreground" Value="#C0C6D0" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                    </Button>
+                    <Button Width="18" Height="22" Padding="0" FontSize="10" Foreground="#D8FFFFFF" Background="#24FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1" Cursor="Hand" Click="OnPreviewRowDestClick" ToolTip="修改去向" AutomationProperties.Name="修改去向">
+                      <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                          <Border x:Name="PickBg" CornerRadius="4" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                            <TextBlock Text="▾" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" FontSize="10" />
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PickBg" Property="Background" Value="#45FFFFFF" /></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Button.Template>
+                      <Button.Style>
+                        <Style TargetType="Button">
+                          <Setter Property="Visibility" Value="Collapsed" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsTargetingCollection}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                    </Button>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False">
+          <StackPanel.Style>
+            <Style TargetType="StackPanel">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding SmartPreview.IsEmpty}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </StackPanel.Style>
+          <TextBlock Text="✓" Foreground="#88C8FF" FontSize="30" HorizontalAlignment="Center" />
+          <TextBlock Text="{Binding SmartPreview.EmptyTitle}" Foreground="#DEDEDE" Margin="0,8,0,5" HorizontalAlignment="Center" TextAlignment="Center" />
+          <TextBlock Text="{Binding SmartPreview.EmptySubtitle}" Foreground="#9A9A9A" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="260" />
+        </StackPanel>
       </Grid>
       <TextBlock x:Name="ItemFooter" Grid.Row="4" Height="20" Style="{StaticResource ExpandedOnly}" Text="{Binding ItemCount}" Margin="16,0,0,0" Foreground="#989898" FontSize="10" VerticalAlignment="Center" />
 

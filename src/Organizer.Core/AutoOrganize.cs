@@ -526,6 +526,14 @@ public static partial class AutoOrganizeEngine
         IReadOnlyDictionary<string, DesktopItem> catalog,
         bool includeInboxItems = true,
         bool includeSystemItems = true)
+        => PlanSmartPartition(workspace, catalog, BuildIndex(workspace, catalog), includeInboxItems, includeSystemItems);
+
+    public static IReadOnlyList<SmartPartitionMove> PlanSmartPartition(
+        Workspace workspace,
+        IReadOnlyDictionary<string, DesktopItem> catalog,
+        SuggestionIndex index,
+        bool includeInboxItems = true,
+        bool includeSystemItems = true)
     {
         var candidates = workspace.Collections.Where(c => !c.IsInbox).ToList();
         if (candidates.Count == 0) return [];
@@ -534,7 +542,6 @@ public static partial class AutoOrganizeEngine
         var inboxIds = inbox is not null ? inbox.ItemIds.ToHashSet(StringComparer.Ordinal) : [];
         var nonInboxOwned = candidates.SelectMany(c => c.ItemIds).ToHashSet(StringComparer.Ordinal);
         var ignored = workspace.AutoOrganize.IgnoredItemIds.ToHashSet(StringComparer.Ordinal);
-        var index = BuildIndex(workspace, catalog);
 
         var targets = new List<DesktopItem>();
         foreach (var item in catalog.Values)

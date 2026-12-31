@@ -76,8 +76,8 @@ public partial class PanelControl : UserControl
     }
     internal void SetItemsPresented(bool presented)
     {
-        InboxBar.Opacity = ItemBody.Opacity = ItemFooter.Opacity = presented ? 1 : 0;
-        InboxBar.IsHitTestVisible = ItemBody.IsHitTestVisible = presented;
+        InboxBar.Opacity = SmartPreviewBar.Opacity = ItemBody.Opacity = SmartPreviewBody.Opacity = ItemFooter.Opacity = presented ? 1 : 0;
+        InboxBar.IsHitTestVisible = SmartPreviewBar.IsHitTestVisible = ItemBody.IsHitTestVisible = SmartPreviewBody.IsHitTestVisible = presented;
     }
     private void OnActivate(object sender, MouseButtonEventArgs e)
     {
@@ -163,6 +163,7 @@ public partial class PanelControl : UserControl
     private void OnLock(object sender, RoutedEventArgs e) => Panel.ToggleLocked();
     private void OnSearch(object sender, RoutedEventArgs e)
     {
+        if (Panel.IsSmartPreviewActive) return;
         if (Panel.IsSearchOpen) { CloseSearch(); return; }
         if (IsEditingTitle && !FinishRename(true)) return;
         if (Panel.IsCollapsed) Panel.ToggleCollapsed(Surface.SurfaceWidth, Surface.SurfaceHeight);
@@ -172,6 +173,12 @@ public partial class PanelControl : UserControl
     private void CloseSearch() { Panel.CloseSearch(); SearchButton.Focus(); }
     private void OnSearchKey(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && Panel.IsSmartPreviewActive && !IsEditingTitle)
+        {
+            Surface.Workspace.CancelSmartPartitionPreview();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && Panel.IsSearchOpen && !IsEditingTitle) { CloseSearch(); e.Handled = true; return; }
         if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && !IsEditingTitle && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase && Surface.Workspace.CanUndoAutoOrganize)
         {
@@ -179,7 +186,48 @@ public partial class PanelControl : UserControl
             e.Handled = true;
         }
     }
-    private void OnSmartPartition(object sender, RoutedEventArgs e) => Surface.Workspace.SmartPartitionDesktop();
+    private void OnSmartPartition(object sender, RoutedEventArgs e)
+        => Surface.Workspace.OpenSmartPartitionPreview(Panel.Model.MonitorId, new(Panel.X + 32, Panel.Y + 32));
+    private void OnConfirmSmartPreview(object sender, RoutedEventArgs e) => Surface.Workspace.ConfirmSmartPartitionPreview();
+    private void OnCancelSmartPreview(object sender, RoutedEventArgs e) => Surface.Workspace.CancelSmartPartitionPreview();
+    private void OnPreviewRowDestClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: SmartPreviewRowViewModel row } anchor)
+            BuildPreviewTargetPicker(row, anchor).IsOpen = true;
+    }
+    internal ContextMenu BuildPreviewTargetPicker(SmartPreviewRowViewModel row, FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor };
+        var preview = Surface.Workspace.SmartPartitionPreview;
+        var targets = Surface.Workspace.TargetCollections;
+        if (preview is null) return menu;
+
+        if (targets.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "请先新建一个正式分区", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var (collectionId, displayName, _) in targets)
+            {
+                var isRecommended = row.InitialSuggestion?.CollectionId == collectionId;
+                var isSelected = row.DestinationKind == SmartPreviewDestinationKind.Collection && row.TargetCollectionId == collectionId;
+                var header = isRecommended ? $"★ {displayName}（推荐）" : displayName;
+                menu.Items.Add(MenuIcons.CreateToggle(header, isSelected,
+                    () => preview.SetRowDestination(row, SmartPreviewDestinationKind.Collection, collectionId)));
+            }
+        }
+        menu.Items.Add(new Separator());
+        if (!row.IsSystemOrUserProfile)
+        {
+            menu.Items.Add(MenuIcons.CreateToggle("留在「待整理」", row.DestinationKind == SmartPreviewDestinationKind.Inbox,
+                () => preview.SetRowDestination(row, SmartPreviewDestinationKind.Inbox, null)));
+        }
+        menu.Items.Add(MenuIcons.CreateToggle("保持原位（本次不移动）", row.DestinationKind == SmartPreviewDestinationKind.Skip,
+            () => preview.SetRowDestination(row, SmartPreviewDestinationKind.Skip, null)));
+        return menu;
+    }
     private void OnSweepDesktop(object sender, RoutedEventArgs e) => Surface.Workspace.SweepDesktopToInbox(manual: true);
     private void OnAcceptAllSuggestions(object sender, RoutedEventArgs e) => Surface.Workspace.AcceptAllInboxSuggestions();
     private void OnUndoAutoOrganize(object sender, RoutedEventArgs e) => Surface.Workspace.UndoLastAutoOrganize();
@@ -382,6 +430,11 @@ public partial class PanelControl : UserControl
             var accepted = FileDropEffect(formats, e.AllowedEffects);
             TraceDrag($"drop allowed={e.AllowedEffects} accepted={accepted}");
             if (accepted == DragDropEffects.None) return;
+            if (Panel.IsSmartPreviewActive && formats.IsFileDrag && (target is null || target == Panel.Active.Id))
+            {
+                workspace.Status = "智能划分预览中，请先确认或取消后再拖入文件";
+                return;
+            }
 
             if (formats.Tab)
             {
