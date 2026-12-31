@@ -63,6 +63,24 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
     public string SmartPartitionTooltip => _smartPartitionTooltip;
     public SmartPartitionPreviewViewModel? SmartPartitionPreview => _smartPartitionPreview;
     public bool HasSmartPartitionPreview => _smartPartitionPreview is not null;
+    internal bool IsPresentedInPanel(string itemId)
+        => Service.OwnerOf(itemId) is not null
+            || (_smartPartitionPreview?.ContainsItem(itemId) == true);
+    internal HashSet<string> PresentedItemIds()
+    {
+        var ids = Service.State.Collections
+            .SelectMany(c => c.ItemIds)
+            .Where(id => FindItem(id) is { Missing: false })
+            .ToHashSet(StringComparer.Ordinal);
+        if (_smartPartitionPreview is { } preview)
+        {
+            foreach (var row in preview.AllRows)
+            {
+                if (!row.Item.Missing) ids.Add(row.Id);
+            }
+        }
+        return ids;
+    }
     public IReadOnlyList<(Guid CollectionId, string DisplayName, string CollectionName)> TargetCollections
     {
         get
@@ -343,6 +361,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             var previewHost = Panels.FirstOrDefault(p => p.IsActiveInbox);
             if (previewHost is { IsSearchOpen: true }) previewHost.CloseSearch();
             foreach (var panel in Panels) panel.NotifyInboxState();
+            LayoutChanged?.Invoke();
             Status = _smartPartitionPreview.TotalCount > 0
                 ? $"已打开智能划分预览（共 {_smartPartitionPreview.TotalCount} 项），确认后再归入分区"
                 : _smartPartitionPreview.EmptyTitle;
@@ -378,6 +397,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         else
         {
             foreach (var panel in Panels) panel.NotifyInboxState();
+            LayoutChanged?.Invoke();
         }
         Status = "已取消智能划分，未改动任何图标";
     }
@@ -667,6 +687,7 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
         if (countThreshold is { } count) settings.CountThreshold = Math.Clamp(count, 0, 10000);
         if (clearIgnored) Service.ClearIgnoredAutoCollect();
         RefreshInboxSuggestions();
+        if (HasSmartPartitionPreview) LayoutChanged?.Invoke();
         Changed();
     }
     public void RefreshInboxSuggestions()
@@ -735,11 +756,13 @@ public sealed class WorkspaceViewModel : ObservableObject, IDisposable
             }
             if (_smartPartitionPreview is not null)
             {
-                if (inbox is null)
+                var inboxVisible = inbox is not null && Service.State.Panels.Any(p => p.ActiveCollectionId == inbox.Id && !p.IsCollapsed);
+                if (!inboxVisible && !_openingSmartPreview)
                 {
                     var stale = _smartPartitionPreview;
                     _smartPartitionPreview = null;
                     DetachSmartPreview(stale);
+                    TryRemoveAutoCreatedEmptyInbox(stale.AutoCreatedInboxCollectionId);
                 }
                 else
                 {

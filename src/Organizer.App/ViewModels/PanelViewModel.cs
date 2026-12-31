@@ -177,15 +177,20 @@ public sealed class PanelViewModel : ObservableObject
     internal bool PreviewDragCollection(Guid id)
     {
         if (!Model.CollectionIds.Contains(id) || Active.Id == id) return false;
-        _dragPreviewCollection = id; RefreshActiveCollection(); return true;
+        _dragPreviewCollection = id; RefreshActiveCollection(); NotifyInboxState(); return true;
     }
     internal void FinishDragCollection(bool commit, Guid? target = null)
     {
         if (_dragPreviewCollection is null) return;
+        var wasPreviewHost = _owner.HasSmartPartitionPreview && !_owner.IsOpeningSmartPreview
+            && _owner.Service.FindInbox()?.Id is { } inboxId && Model.ActiveCollectionId == inboxId;
         var next = target is { } selected && Model.CollectionIds.Contains(selected) ? selected : Active.Id;
         _dragPreviewCollection = null;
         if (commit && Model.CollectionIds.Contains(next)) Model.ActiveCollectionId = next;
         RefreshActiveCollection();
+        var leavingInbox = commit && wasPreviewHost && _owner.Service.FindInbox()?.Id != Model.ActiveCollectionId;
+        if (leavingInbox) _owner.CancelSmartPartitionPreview();
+        else NotifyInboxState();
         if (commit) _owner.Changed();
     }
     private void RefreshActiveCollection()
@@ -296,10 +301,13 @@ public sealed class PanelViewModel : ObservableObject
     }
     public void ToggleCollapsed(double width, double height)
     {
+        var wasPreview = IsSmartPreviewActive;
         _owner.Service.SetPanelCollapsed(Id, !IsCollapsed, width, height);
         if (IsCollapsed) CloseSearch();
         foreach (var property in new[] { nameof(IsCollapsed), nameof(Height), nameof(CanResize), nameof(CollapseHint), nameof(X), nameof(Y), nameof(Bounds), nameof(VisibleBounds) }) Notify(property);
-        _owner.Changed(); _owner.RebuildPanels();
+        _owner.Changed();
+        if (IsCollapsed && wasPreview) _owner.CancelSmartPartitionPreview();
+        _owner.RebuildPanels();
     }
     public void UpdateAppearance()
     { Notify(nameof(Background)); Notify(nameof(SurfaceBackground)); Notify(nameof(FontSize)); Notify(nameof(IconSize)); Notify(nameof(Locked)); Notify(nameof(LockHint)); Notify(nameof(CanResize)); RebuildRows(); _owner.Changed(); }

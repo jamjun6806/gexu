@@ -287,6 +287,10 @@
                     <Style.Triggers>
                       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#1EFFFFFF" /></Trigger>
                       <DataTrigger Binding="{Binding IsSkipped}" Value="True"><Setter Property="Opacity" Value="0.62" /></DataTrigger>
+                      <DataTrigger Binding="{Binding Item.IsNativePending}" Value="True">
+                        <Setter Property="Opacity" Value="0" />
+                        <Setter Property="IsHitTestVisible" Value="False" />
+                      </DataTrigger>
                     </Style.Triggers>
                   </Style>
                 </Border.Style>

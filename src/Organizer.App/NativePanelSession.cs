@@ -52,8 +52,7 @@ internal sealed class NativePanelSession : IDisposable, IAsyncDisposable
         if (_dependencies.ObserveChanges) Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
     }
     private bool Current(int generation) => !_disposed && !_stopping && generation == _generation;
-    private HashSet<string> Groups() => _workspace.Service.State.Collections.SelectMany(c => c.ItemIds)
-        .Where(id => _workspace.FindItem(id) is { Missing: false }).ToHashSet(StringComparer.Ordinal);
+    private HashSet<string> Groups() => _workspace.PresentedItemIds();
     private void Trace(string phase)
     {
         try { File.AppendAllText(Path.Combine(_directory, "session-lifecycle.log"), DateTimeOffset.Now.ToString("o") + " " + phase + Environment.NewLine); }

@@ -61,10 +61,12 @@ public sealed class NativeShellItems(StaExecutor executor, IEnumerable<string> i
         if (_bridge is not null)
         {
             if (_journal is null) throw new IOException("恢复日志尚未准备好。");
-            _groups = desired;
-            _journal(_current.Values.Where(e => desired.Contains(e.Id)).ToArray());
+            var journalUnion = _groups.Union(desired, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+            _journal(_current.Values.Where(e => journalUnion.Contains(e.Id)).ToArray());
             var journalFinished = Stopwatch.GetTimestamp();
             _bridge.Reconcile(desired);
+            _groups = desired;
+            _journal(_current.Values.Where(e => desired.Contains(e.Id)).ToArray());
             LastApplyTiming = new(Stopwatch.GetElapsedTime(queuedAt, startedAt).TotalMilliseconds,
                 Stopwatch.GetElapsedTime(startedAt, journalFinished).TotalMilliseconds,
                 Stopwatch.GetElapsedTime(journalFinished).TotalMilliseconds);

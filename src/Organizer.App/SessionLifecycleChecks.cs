@@ -121,6 +121,68 @@ internal static partial class UiSmokeChecks
         catalog.Items = presentCatalog; await workspace.RefreshAsync(); await session.PulseAsync();
         Check(projection.LastGroups.Contains("life:6") && !workspace.FindItem("life:6")!.Missing,
             "the same returning file identity resumes native handoff and its prior category");
+        // Smart partition preview follows the single-presentation invariant: previewed loose desktop items
+        // are withdrawn from native desktop while preview is open, and restored on cancel or skip.
+        workspace.Assign(["life:2"], null); await session.PulseAsync();
+        Check(!projection.LastGroups.Contains("life:2") && workspace.Service.OwnerOf("life:2") is null,
+            "ungrouped item returns to native desktop before smart preview opens");
+        var previewHandoff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        projection.PendingApply = previewHandoff;
+        workspace.OpenSmartPartitionPreview(display.Id);
+        await Render();
+        Check(workspace.FindItem("life:2")!.IsNativePending && workspace.Service.OwnerOf("life:2") is null,
+            "smart preview gates newly withdrawn desktop items behind IsNativePending before native acknowledgement");
+        previewHandoff.SetResult();
+        await AwaitCondition(() => !workspace.FindItem("life:2")!.IsNativePending && projection.LastGroups.Contains("life:2"));
+        projection.PendingApply = null;
+        Check(projection.LastGroups.Contains("life:2") && workspace.Service.OwnerOf("life:2") is null,
+            "open smart preview hides previewed loose items from native desktop without committing group ownership");
+
+        workspace.CancelSmartPartitionPreview();
+        await session.PulseAsync();
+        Check(!projection.LastGroups.Contains("life:2") && workspace.Service.FindInbox() is null && workspace.Service.OwnerOf("life:2") is null,
+            "cancelling smart preview restores loose desktop items to native desktop and cleans up temporary inbox");
+
+        workspace.OpenSmartPartitionPreview(display.Id);
+        await session.PulseAsync();
+        var life2Row = workspace.SmartPartitionPreview!.AllRows.Single(r => r.Id == "life:2");
+        workspace.SmartPartitionPreview.SetRowDestination(life2Row, SmartPreviewDestinationKind.Skip, null);
+        workspace.ConfirmSmartPartitionPreview();
+        await session.PulseAsync();
+        Check(!projection.LastGroups.Contains("life:2") && workspace.Service.OwnerOf("life:2") is null,
+            "confirming smart preview restores items marked as keep-in-place back to native desktop");
+
+        // Drag-hover commit switching away from a merged inbox tab must cancel smart preview and restore desktop items.
+        var tempInbox = workspace.EnsureInboxPanel(display.Id);
+        workspace.MergePanels(tempInbox.Id, target.Id);
+        await session.PulseAsync();
+        workspace.OpenSmartPartitionPreview(display.Id);
+        await session.PulseAsync();
+        Check(workspace.HasSmartPartitionPreview && projection.LastGroups.Contains("life:2"),
+            "merged inbox preview withdraws loose desktop items");
+        var normalTabId = target.Model.CollectionIds.First(id => id != workspace.Service.FindInbox()!.Id);
+        target.PreviewDragCollection(normalTabId);
+        target.FinishDragCollection(commit: true, normalTabId);
+        await session.PulseAsync();
+        Check(!workspace.HasSmartPartitionPreview && !projection.LastGroups.Contains("life:2"),
+            "committing a drag-hover tab switch off the inbox cancels smart preview and restores desktop items");
+        workspace.Service.DeleteCollection(workspace.Service.FindInbox()!.Id);
+        workspace.RebuildPanels();
+        await session.PulseAsync();
+
+        // Collapsing the preview host panel cancels smart preview and restores loose desktop items.
+        workspace.OpenSmartPartitionPreview(display.Id);
+        await session.PulseAsync();
+        var collapseHost = workspace.Panels.Single(p => p.IsActiveInbox);
+        Check(workspace.HasSmartPartitionPreview && projection.LastGroups.Contains("life:2"),
+            "standalone inbox preview withdraws loose desktop items before collapse");
+        collapseHost.ToggleCollapsed(display.Logical.WorkArea.Width, display.Logical.WorkArea.Height);
+        await session.PulseAsync();
+        Check(!workspace.HasSmartPartitionPreview && !projection.LastGroups.Contains("life:2") && workspace.Service.FindInbox() is null,
+            "collapsing the preview host panel cancels smart preview and restores loose desktop items");
+
+        // Restore life:2 to its original category before checking stop-while-in-flight below.
+        workspace.Assign(["life:2"], tab); await session.PulseAsync();
         projection.PendingApply = new(TaskCreationOptions.RunContinuationsAsynchronously);
         workspace.Assign(["life:2"], null); var update = session.PulseAsync(); await Render();
         Check(session.Windows.All(w => w.ItemsPresented), "ungrouping one item never conceals other partition contents");

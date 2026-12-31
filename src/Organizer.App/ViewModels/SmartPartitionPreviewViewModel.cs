@@ -155,6 +155,7 @@ public sealed class SmartPartitionPreviewViewModel : ObservableObject
     private const string SkipKey = "skip";
 
     private readonly WorkspaceViewModel _owner;
+    private readonly HashSet<string> _rowIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (SmartPreviewDestinationKind Kind, Guid? TargetCollectionId)> _overrides = new(StringComparer.Ordinal);
     private string _selectedFilterKey = AllKey;
     private bool _hasTargetCollections;
@@ -181,6 +182,7 @@ public sealed class SmartPartitionPreviewViewModel : ObservableObject
     public int TotalCount => AllRows.Count;
     public int ActionableMoveCount => _actionableMoveCount;
     public bool CanConfirm => _hasTargetCollections && _actionableMoveCount > 0;
+    public bool ContainsItem(string itemId) => _rowIds.Contains(itemId);
     public string ConfirmButtonText => _confirmButtonText;
     public string HeaderSummaryText => _headerSummaryText;
     public string FooterSummaryText => _footerSummaryText;
@@ -322,7 +324,12 @@ public sealed class SmartPartitionPreviewViewModel : ObservableObject
             .ToList();
 
         AllRows.Clear();
-        foreach (var row in ordered) AllRows.Add(row);
+        _rowIds.Clear();
+        foreach (var row in ordered)
+        {
+            AllRows.Add(row);
+            _rowIds.Add(row.Id);
+        }
 
         _emptyTitle = _hasTargetCollections ? "没有需要划分的项目" : "请先创建目标分区";
         _emptySubtitle = _hasTargetCollections
@@ -453,5 +460,6 @@ public sealed class SmartPartitionPreviewViewModel : ObservableObject
     public void ReleaseAllIcons()
     {
         foreach (var row in AllRows) row.ReleaseIcon();
+        _rowIds.Clear();
     }
 }

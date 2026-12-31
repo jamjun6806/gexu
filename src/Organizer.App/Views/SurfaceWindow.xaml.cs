@@ -66,7 +66,7 @@ public partial class SurfaceWindow : ItemWindow, System.ComponentModel.INotifyPr
     }
     public void SyncItems()
     {
-        Sync(FreeItems, Workspace.Items.Where(i => !i.Missing && Workspace.Service.OwnerOf(i.Id) is null && i.State.MonitorId == ScreenId));
+        Sync(FreeItems, Workspace.Items.Where(i => !i.Missing && !Workspace.IsPresentedInPanel(i.Id) && i.State.MonitorId == ScreenId));
         Sync(VisiblePanels, Workspace.Panels.Where(p => p.Model.MonitorId == ScreenId));
     }
     private static void Sync<T>(ObservableCollection<T> target, IEnumerable<T> values)

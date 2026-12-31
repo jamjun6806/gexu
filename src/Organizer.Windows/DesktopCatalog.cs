@@ -127,7 +127,15 @@ public sealed class DesktopCatalog(StaExecutor executor, NativeShellItems? proje
             for (var i = 0; i < count; i++) { view.Item(i, out var pidl); yield return pidl; }
         }
         else if (list is not null)
-            while (list.Next(1, out var pidl, out var fetched) == 0 && fetched == 1) yield return pidl;
+        {
+            while (true)
+            {
+                var hr = list.Next(1, out var pidl, out var fetched);
+                if (hr == 1 || (hr == 0 && fetched == 0)) break; // S_FALSE: end of enumeration.
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+                yield return pidl;
+            }
+        }
     }
 
     internal static object? GetDesktopView()

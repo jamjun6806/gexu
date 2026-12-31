@@ -1,3 +1,20 @@
+# 智能划分预览单一呈现修复（2026-12-31）
+
+针对实机反馈「把系统图标拖回桌面后打开智能划分预览，桌面和待整理预览列表同时出现重复图标」完成修复，确保预览期间同样遵循单一呈现契约：
+
+- `SmartPartitionPreviewViewModel` 维护 `_rowIds` / `ContainsItem`；`WorkspaceViewModel` 提供 `PresentedItemIds()` 与 `IsPresentedInPanel()`，`NativePanelSession.Groups()` 与 `SurfaceWindow.SyncItems()` 统一复用，预览打开/取消/调整设置时同步派发 `LayoutChanged`。
+- `PanelControl.xaml` 的 `SmartPreviewList` 行模板补齐 `Item.IsNativePending` 透明与禁点触发器（位于 `IsSkipped` 之后，优先级正确），确保原生侧完成收起确认前不双份渲染。
+- 经本机 Codex CLI 独立审查并修复关键边界：
+  - `P1-1`：`PanelViewModel.FinishDragCollection(commit: true)` 统一处理离开待整理时取消预览并同步 `NotifyInboxState()`，避免拖拽悬停切签后残留隐藏桌面图标的预览状态。
+  - `P2-1`：`NativeShellItems.ApplyAsync` 改用旧新集合并集预写恢复日志，仅在 `_bridge.Reconcile(desired)` 成功后提交 `_groups = desired` 并收缩日志，避免 Explorer 返回 `busy` 时目录补读名单提前失真。
+  - `P2-4`：`DesktopCatalog.Enumerate` 区分 `S_FALSE` 与失败 HRESULT，失败时抛异常放弃半份快照。
+  - `P3-1`：`PanelViewModel.ToggleCollapsed` 与 `RefreshInboxSuggestions` 在宿主折叠时取消预览，防止折叠后预览内容与桌面图标同时不可见。
+- 未专项改动（已在文档中如实注明）：`P2-2`（托管 `path:` 回退身份与 NativeBridge `file:` 协议对齐，涉及 C++ 协议变更）与 `P2-3`（预览开启期间回收站行暂不提供直接打开/拖放入口，取消或确认后即恢复）。
+- 回归与构建：Release `scripts/build.ps1`（0 警告 0 错误）与 Debug `scripts/test.ps1 -UI`（exit 0、0 警告，新增 `SessionLifecycleChecks` 覆盖预览 `IsNativePending` 门控、收起不写正式归属、取消还原、保持原位确认还原、拖拽悬停切签取消与折叠取消，未切换用户输入桌面）。
+- 双机同步结果（`Organizer.dll` SHA-256 `A90209A20D41B847A5BB1DF73472A4B21561CE06B30CAC7EF95FDBE6F29BAA99`、`Organizer.Windows.dll` SHA-256 `EF2F553AFD3D97E7F6884009C4271C6D59ABBBD117B7629E24892FE8EE7D0273`）：
+  - 二号机（独立包）：`Organizer` PID `44284`、`Organizer.Recovery` PID `33172`、`explorer` PID `13880` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`，无 `organizer.log` 错误。
+  - 初号机（轻量包 7 文件完整同步）：`Organizer` PID `23568`、`Organizer.Recovery` PID `37816`、`explorer` PID `13660` 未变，`pending-update` 已清空，`session-ready.json` 全 `true`，`workspace.db` `PRAGMA quick_check = ok`（3 分区 8 分类完整保留）；临时私密 Gist 已删除并核实不存在。
+
 # 智能划分分区内去向预览（2026-12-31）
 
 将「智能划分」由直接移动图标改为**分区内预览确认制**：点击「待整理」顶栏 `智能划分 (N)`、分区菜单「智能划分桌面」或托盘/快捷菜单「智能划分桌面」后，在「待整理」分区内展开 `SmartPreviewBar` 与 `SmartPreviewBody`（与 `ItemBody` 同级），按目标分区顺序预先展示每一项的预计去向胶囊（`→ 系统 / → 开发 / → 软件 / → 文件`、`留待整理 ▾`、低把握 `猜:某某`）以及顶部去向筛选胶囊；确认前不改动任何桌面图标归属，支持逐行改选目标分类、留在待整理（系统对象除外）或「保持原位」，点击「确认划分 (M)」才批量归入并记住手动改选习惯。
